@@ -1,46 +1,74 @@
 import { api } from '../api.js';
 import { toast } from '../toast.js';
 import { modal } from '../modal.js';
+import { escapeHtml } from '../utils.js';
 
 export async function renderPromptEditor(container, router, options = null) {
-  const promptId = (typeof options === 'object' && options !== null) ? options.promptId : options;
+  const promptId = (typeof options === 'object' && options !== null) ? (options.promptId || options.id) : options;
   const returnTo = (typeof options === 'object' && options !== null && options.returnTo) ? options.returnTo : 'prompts';
+  const defaults = (typeof options === 'object' && options !== null && options.defaults) ? options.defaults : {};
   const returnLabel = returnTo === 'reports' ? 'Back to Reports' : 'Back to Prompts';
 
   const isEdit = !!promptId;
+  const defaultCatSet = new Set(Array.isArray(defaults.categoryIds) ? defaults.categoryIds : []);
   let prompt = null;
   let categories = [];
+  let aiTools = [];
   let existingMedia = [];
   let newFilesQueue = []; // { file, previewUrl, type }
 
   container.innerHTML = `
     <div style="padding: 40px; text-align: center; color: var(--text-muted);">
       <i data-lucide="loader" style="width: 28px; height: 28px; animation: spin 1s linear infinite;"></i>
-      <p style="margin-top: 12px;">Loading prompt editor...</p>
+      <p style="margin-top: 12px;">Loading editor...</p>
     </div>
   `;
   if (window.lucide) window.lucide.createIcons();
 
   try {
-    const [catRes, promptRes] = await Promise.all([
+    const [catRes, toolsRes, promptRes] = await Promise.all([
       api.getCategories().catch(() => ({ data: [] })),
+      api.getAiTools().catch(() => ({ data: [] })),
       isEdit ? api.getPrompt(promptId).catch(() => ({ data: null })) : Promise.resolve({ data: null }),
     ]);
 
     categories = catRes.data || [];
+    aiTools = toolsRes.data || [];
     prompt = promptRes.data || null;
+    if (isEdit && !prompt) {
+      toast.error('Prompt not found');
+      router.navigate(returnTo);
+      return;
+    }
     if (prompt && prompt.media) {
-      existingMedia = [...prompt.media];
+      existingMedia = [...prompt.media].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
     }
   } catch (err) {
-    toast.error('Failed to load required editor data');
+    toast.error('Failed to load editor data');
     router.navigate(returnTo);
     return;
   }
 
+  const selectedCatSet = new Set(
+    isEdit
+      ? [
+          ...(Array.isArray(prompt?.categoryIds) ? prompt.categoryIds : []),
+          ...(Array.isArray(prompt?.categories) ? prompt.categories.map((c) => c.id) : []),
+          ...(prompt?.categoryId ? [prompt.categoryId] : []),
+        ].filter(Boolean)
+      : (Array.isArray(defaults.categoryIds) ? defaults.categoryIds : [])
+  );
+  const activeAiToolId = prompt?.aiToolId ?? defaults.aiToolId ?? '';
+  const activeContentType = prompt?.contentType ?? defaults.contentType ?? 'IMAGE';
+  const activeStatus = prompt?.status ?? defaults.status ?? 'DRAFT';
+  const activeIsPremium = prompt ? Boolean(prompt.isPremium) : Boolean(defaults.isPremium);
+  const activeViewCount = prompt?.viewCount ?? 0;
+  const activeFavoriteCount = prompt?.favoriteCount ?? 0;
+  const activeCopyCount = prompt?.copyCount ?? 0;
+  const activeShareCount = prompt?.shareCount ?? 0;
+
   container.innerHTML = `
     <div class="editor-wrapper">
-      <!-- Top Header -->
       <div class="editor-topbar">
         <div style="display: flex; align-items: center; gap: 16px;">
           <button class="btn btn-secondary btn-sm" id="editor-back-btn">
@@ -48,157 +76,182 @@ export async function renderPromptEditor(container, router, options = null) {
           </button>
           <div>
             <h2 style="font-family: 'Outfit', sans-serif; font-size: 1.25rem; font-weight: 700; color: #fff;">
-              ${isEdit ? 'Edit Prompt' : 'Create New Prompt'}
+              ${isEdit ? 'Edit Prompt' : 'New Prompt'}
             </h2>
-            <div style="font-size: 0.78rem; color: var(--text-muted);">
-              Fill in the required prompt information and upload visual media previews
-            </div>
+            ${isEdit && prompt?.updatedAt ? `
+              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">
+                Last updated: ${escapeHtml(new Date(prompt.updatedAt).toLocaleString())}
+              </div>
+            ` : ''}
           </div>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" id="editor-cancel-btn">Cancel</button>
+          ${!isEdit ? `
+            <button type="button" class="btn btn-secondary" id="editor-save-another-btn">
+              <i data-lucide="plus-square" style="width: 15px; height: 15px;"></i> Save &amp; Add Another
+            </button>
+          ` : ''}
           <button type="button" class="btn btn-primary" id="editor-save-btn">
             <i data-lucide="check" style="width: 16px; height: 16px;"></i>
-            ${isEdit ? 'Save Changes' : 'Publish & Save'}
+            ${isEdit ? 'Save Changes' : 'Publish'}
           </button>
         </div>
       </div>
 
-      <!-- Main Form Layout -->
       <div class="editor-grid">
-        <!-- LEFT COLUMN: Core Prompt Details -->
-        <div style="display: flex; flex-direction: column; gap: 24px;">
+        <!-- LEFT COLUMN -->
+        <div style="display: flex; flex-direction: column; gap: 20px;">
           <div class="editor-section">
             <div class="editor-section-title">
               <i data-lucide="file-text" style="color: var(--primary);"></i>
               Prompt Details
             </div>
 
-            <!-- Category Selection (Supports Multiple Categories) -->
+            <!-- Categories (Multi-Select Chips for Add & Edit) -->
             <div class="form-group">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <label class="form-label" style="margin-bottom: 0;">
-                  Categories * <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: normal;">(Choose one or multiple)</span>
-                </label>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <span id="selected-cat-count" style="font-size: 0.76rem; font-weight: 600; color: #a5b4fc; background: rgba(99, 102, 241, 0.15); padding: 2px 8px; border-radius: 12px; border: 1px solid rgba(99, 102, 241, 0.3);">
-                    ${isEdit ? '1 selected' : '0 selected'}
-                  </span>
+                <label class="form-label" style="margin-bottom: 0;">Categories * <span style="font-size: 0.73rem; color: var(--text-muted); font-weight: normal;">(Select one or more)</span></label>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <span id="selected-cat-count" class="badge badge-purple">${selectedCatSet.size} selected</span>
                   <button type="button" id="btn-cat-select-all" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.72rem;">All</button>
                   <button type="button" id="btn-cat-clear" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.72rem;">Clear</button>
                 </div>
               </div>
-
-              <div style="margin-bottom: 8px;">
-                <input type="text" id="cat-search-filter" class="input-text" placeholder="Search categories..." style="padding: 6px 12px; font-size: 0.8rem; background: rgba(15, 23, 42, 0.6);" />
-              </div>
-
-              <div id="category-chips-list" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 160px; overflow-y: auto; padding: 10px; background: rgba(15, 23, 42, 0.8); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
+              <input type="text" id="cat-search-filter" class="input-text" placeholder="Filter categories..." style="padding: 6px 12px; font-size: 0.8rem; margin-bottom: 8px;" />
+              <div id="category-chips-list" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 150px; overflow-y: auto; padding: 10px; background: rgba(15, 23, 42, 0.8); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
                 ${categories.map((c) => {
-                  const isChecked = isEdit ? (prompt && prompt.categoryId === c.id) : false;
+                  const checked = selectedCatSet.has(c.id);
                   return `
-                    <label class="cat-chip-label" data-name="${escapeHtml(c.name.toLowerCase())}" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 20px; border: 1px solid ${isChecked ? '#6366f1' : 'rgba(255,255,255,0.1)'}; background: ${isChecked ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.03)'}; color: ${isChecked ? '#fff' : '#cbd5e1'}; cursor: pointer; user-select: none; transition: all 0.2s ease;">
-                      <input type="checkbox" name="editor-category" value="${c.id}" ${isChecked ? 'checked' : ''} style="cursor: pointer; accent-color: #6366f1;" />
-                      <span style="font-size: 0.84rem; font-weight: 500;">${escapeHtml(c.name)}</span>
+                    <label class="cat-chip-label" data-name="${escapeHtml(c.name.toLowerCase())}" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 20px; border: 1px solid ${checked ? '#6366f1' : 'rgba(255,255,255,0.1)'}; background: ${checked ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.03)'}; color: ${checked ? '#fff' : '#cbd5e1'}; cursor: pointer; user-select: none; transition: all 0.2s ease;">
+                      <input type="checkbox" name="editor-category" value="${c.id}" ${checked ? 'checked' : ''} style="cursor: pointer; accent-color: #6366f1;" />
+                      <span style="font-size: 0.82rem; font-weight: 500;">${escapeHtml(c.name)}</span>
                     </label>
                   `;
                 }).join('')}
               </div>
             </div>
 
-            <!-- Target Format, Publication Status & Access Tier -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px;">
+            <!-- AI Tool, Format, Status, Tier -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px;">
               <div class="form-group">
-                <label class="form-label" for="editor-content-type">Target Format</label>
+                <label class="form-label" for="editor-ai-tool">AI Tool</label>
+                <select id="editor-ai-tool" class="input-select">
+                  <option value="">None</option>
+                  ${aiTools.map((t) => `<option value="${t.id}" ${activeAiToolId === t.id ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="editor-content-type">Format</label>
                 <select id="editor-content-type" class="input-select">
-                  <option value="IMAGE" ${!prompt || prompt.contentType === 'IMAGE' ? 'selected' : ''}>IMAGE</option>
-                  <option value="VIDEO" ${prompt && prompt.contentType === 'VIDEO' ? 'selected' : ''}>VIDEO</option>
-                  <option value="BOTH" ${prompt && prompt.contentType === 'BOTH' ? 'selected' : ''}>BOTH</option>
+                  <option value="IMAGE" ${activeContentType === 'IMAGE' ? 'selected' : ''}>IMAGE</option>
+                  <option value="VIDEO" ${activeContentType === 'VIDEO' ? 'selected' : ''}>VIDEO</option>
+                  <option value="BOTH" ${activeContentType === 'BOTH' ? 'selected' : ''}>BOTH</option>
                 </select>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="editor-status">Publication Status</label>
+                <label class="form-label" for="editor-status">Status</label>
                 <select id="editor-status" class="input-select">
-                  <option value="PUBLISHED" ${prompt && prompt.status === 'PUBLISHED' ? 'selected' : ''}>PUBLISHED</option>
-                  <option value="DRAFT" ${!prompt || prompt.status === 'DRAFT' ? 'selected' : ''}>DRAFT</option>
-                  <option value="REVIEW" ${prompt && prompt.status === 'REVIEW' ? 'selected' : ''}>REVIEW</option>
-                  <option value="ARCHIVED" ${prompt && prompt.status === 'ARCHIVED' ? 'selected' : ''}>ARCHIVED</option>
+                  <option value="PUBLISHED" ${activeStatus === 'PUBLISHED' ? 'selected' : ''}>PUBLISHED</option>
+                  <option value="DRAFT" ${activeStatus === 'DRAFT' ? 'selected' : ''}>DRAFT</option>
+                  <option value="REVIEW" ${activeStatus === 'REVIEW' ? 'selected' : ''}>REVIEW</option>
+                  <option value="ARCHIVED" ${activeStatus === 'ARCHIVED' ? 'selected' : ''}>ARCHIVED</option>
                 </select>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="editor-is-premium">Pricing Tier</label>
+                <label class="form-label" for="editor-is-premium">Tier</label>
                 <select id="editor-is-premium" class="input-select">
-                  <option value="false" ${!prompt || !prompt.isPremium ? 'selected' : ''}>FREE</option>
-                  <option value="true" ${prompt && prompt.isPremium ? 'selected' : ''}>PREMIUM</option>
+                  <option value="false" ${!activeIsPremium ? 'selected' : ''}>FREE</option>
+                  <option value="true" ${activeIsPremium ? 'selected' : ''}>PREMIUM</option>
                 </select>
               </div>
             </div>
 
-            <!-- Feed Priority / Pin to Top -->
-            <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: var(--radius-md); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
-              <div style="display: flex; align-items: center; justify-content: space-between;">
-                <div>
-                  <div style="font-weight: 600; color: #fff; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
-                    <i data-lucide="star" style="width: 16px; height: 16px; color: #fbbf24;"></i>
-                    Prioritize in Feed (Show First)
-                  </div>
-                  <div style="font-size: 0.76rem; color: #94a3b8; margin-top: 2px;">
-                    Prioritized prompts appear at the very top of feeds before daily shuffled content
-                  </div>
+            <!-- Engagement Counters: Views, Favorites, Copies, Shares -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px;">
+              <div class="form-group">
+                <label class="form-label" for="editor-view-count">👁️ Views</label>
+                <input type="number" id="editor-view-count" class="input-text" min="0" value="${activeViewCount}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="editor-favorite-count">❤️ Favorites</label>
+                <input type="number" id="editor-favorite-count" class="input-text" min="0" value="${activeFavoriteCount}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="editor-copy-count">📋 Copies</label>
+                <input type="number" id="editor-copy-count" class="input-text" min="0" value="${activeCopyCount}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="editor-share-count">↗️ Shares</label>
+                <input type="number" id="editor-share-count" class="input-text" min="0" value="${activeShareCount}" />
+              </div>
+            </div>
+
+            <!-- Prompt Text -->
+            <div class="form-group">
+              <label class="form-label" for="editor-prompt-text">Prompt Script *</label>
+              <textarea id="editor-prompt-text" class="input-textarea" rows="6" placeholder="Paste prompt text users copy in the app..." style="font-family: monospace; font-size: 0.9rem; line-height: 1.55;" required>${escapeHtml(prompt?.promptText || '')}</textarea>
+            </div>
+
+            <!-- Description -->
+            <div class="form-group">
+              <label class="form-label" for="editor-description">Notes / Description <span style="font-size: 0.72rem; color: var(--text-muted);">(optional, max 500)</span></label>
+              <textarea id="editor-description" class="input-textarea" rows="2" maxlength="500" placeholder="Short usage tip or style note...">${escapeHtml(prompt?.description || '')}</textarea>
+            </div>
+
+            <!-- Toggles Row -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+              <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: var(--radius-md); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <span style="font-weight: 600; color: #fff; font-size: 0.86rem;">⭐ Prioritize in Feed</span>
+                  <label class="switch switch-sm">
+                    <input type="checkbox" id="editor-is-priority" ${(prompt && (prompt.isFeatured || (prompt.sortOrder && prompt.sortOrder > 0))) ? 'checked' : ''} />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-                <label class="switch">
-                  <input type="checkbox" id="editor-is-priority" ${(prompt && (prompt.isFeatured || (prompt.sortOrder && prompt.sortOrder > 0))) ? 'checked' : ''} />
+                <div id="priority-rank-group" style="display: ${(prompt && (prompt.isFeatured || (prompt.sortOrder && prompt.sortOrder > 0))) ? 'flex' : 'none'}; align-items: center; gap: 8px;">
+                  <span style="font-size: 0.76rem; color: var(--text-secondary);">Rank:</span>
+                  <input type="number" id="editor-sort-order" class="input-text" min="0" max="9999" value="${prompt?.sortOrder ? prompt.sortOrder : 1}" style="width: 90px; padding: 4px 8px;" />
+                </div>
+              </div>
+
+              <div style="background: rgba(6, 182, 212, 0.07); border: 1px solid rgba(6, 182, 212, 0.22); border-radius: var(--radius-md); padding: 12px 14px; display: flex; align-items: center; justify-content: space-between;">
+                <span style="font-weight: 600; color: #fff; font-size: 0.86rem;">🎬 Video Enabled</span>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="editor-video-enabled" ${prompt?.videoEnabled ? 'checked' : ''} />
                   <span class="slider"></span>
                 </label>
               </div>
-
-              <div id="priority-rank-group" style="display: ${(prompt && (prompt.isFeatured || (prompt.sortOrder && prompt.sortOrder > 0))) ? 'block' : 'none'};">
-                <label class="form-label" for="editor-sort-order" style="font-size: 0.8rem; color: #cbd5e1;">Priority Rank Order (1 = Top / Highest)</label>
-                <input type="number" id="editor-sort-order" class="input-text" min="0" max="9999" placeholder="e.g. 1" value="${prompt && prompt.sortOrder ? prompt.sortOrder : 1}" style="width: 140px;" />
-              </div>
-            </div>
-
-            <!-- Main Prompt Text -->
-            <div class="form-group">
-              <label class="form-label" for="editor-prompt-text">Prompt Script * (Users copy this text directly)</label>
-              <textarea id="editor-prompt-text" class="input-textarea" rows="7" placeholder="e.g. Masterpiece 8k portrait of an astronaut floating in deep purple nebula, hyper-detailed helmet reflection, cinematic lighting, volumetric smoke, octane render --ar 16:9 --v 6.0" style="font-family: monospace; font-size: 0.92rem; line-height: 1.6;" required>${prompt ? escapeHtml(prompt.promptText) : ''}</textarea>
             </div>
           </div>
         </div>
 
-        <!-- RIGHT COLUMN: Visual Media Assets -->
-        <div style="display: flex; flex-direction: column; gap: 24px;">
+        <!-- RIGHT COLUMN: Media Assets -->
+        <div style="display: flex; flex-direction: column; gap: 20px;">
           <div class="editor-section">
             <div class="editor-section-title">
               <i data-lucide="image" style="color: var(--accent-emerald);"></i>
-              Media Assets (Visual Previews)
+              Visual Media
             </div>
 
-            <!-- Drag & Drop Zone -->
             <div class="media-dropzone" id="media-dropzone">
               <div class="media-dropzone-icon">
                 <i data-lucide="upload-cloud" style="width: 24px; height: 24px;"></i>
               </div>
-              <div style="font-weight: 600; color: #fff; font-size: 0.92rem;">
-                Click to upload or drag & drop visual previews
-              </div>
-              <div style="font-size: 0.78rem; color: var(--text-muted);">
-                Supports PNG, JPG, WebP, MP4, WebM
-              </div>
+              <div style="font-weight: 600; color: #fff; font-size: 0.9rem;">Click or drop images / videos</div>
+              <div style="font-size: 0.76rem; color: var(--text-muted);">PNG, JPG, WebP, MP4, WebM</div>
               <input type="file" id="media-file-input" accept="image/*,video/*" multiple style="display: none;" />
             </div>
 
-            <!-- Uploaded / Queued Media Grid -->
             <div>
-              <div style="font-size: 0.8rem; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px;">
-                Attached Visual Assets
+              <div style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px;">
+                Attached Assets ${isEdit ? '(use arrows to reorder)' : ''}
               </div>
-              <div class="media-preview-grid" id="media-preview-grid">
-                <!-- Injected dynamically -->
-              </div>
+              <div class="media-preview-grid" id="media-preview-grid"></div>
             </div>
           </div>
         </div>
@@ -210,7 +263,7 @@ export async function renderPromptEditor(container, router, options = null) {
 
   renderMediaGallery();
 
-  // Multi-category interaction
+  // Multi-category interaction (Create mode)
   function updateCategorySelectionUi() {
     const checked = container.querySelectorAll('input[name="editor-category"]:checked');
     const countEl = container.querySelector('#selected-cat-count');
@@ -239,16 +292,12 @@ export async function renderPromptEditor(container, router, options = null) {
   });
 
   container.querySelector('#btn-cat-select-all')?.addEventListener('click', () => {
-    container.querySelectorAll('input[name="editor-category"]').forEach((cb) => {
-      cb.checked = true;
-    });
+    container.querySelectorAll('input[name="editor-category"]').forEach((cb) => { cb.checked = true; });
     updateCategorySelectionUi();
   });
 
   container.querySelector('#btn-cat-clear')?.addEventListener('click', () => {
-    container.querySelectorAll('input[name="editor-category"]').forEach((cb) => {
-      cb.checked = false;
-    });
+    container.querySelectorAll('input[name="editor-category"]').forEach((cb) => { cb.checked = false; });
     updateCategorySelectionUi();
   });
 
@@ -259,9 +308,7 @@ export async function renderPromptEditor(container, router, options = null) {
   const priorityToggle = container.querySelector('#editor-is-priority');
   const priorityRankGroup = container.querySelector('#priority-rank-group');
   priorityToggle?.addEventListener('change', (e) => {
-    if (priorityRankGroup) {
-      priorityRankGroup.style.display = e.target.checked ? 'block' : 'none';
-    }
+    if (priorityRankGroup) priorityRankGroup.style.display = e.target.checked ? 'flex' : 'none';
   });
 
   container.querySelector('#editor-back-btn')?.addEventListener('click', () => router.navigate(returnTo));
@@ -271,37 +318,34 @@ export async function renderPromptEditor(container, router, options = null) {
   const fileInput = container.querySelector('#media-file-input');
 
   dropzone?.addEventListener('click', () => fileInput.click());
-
-  dropzone?.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropzone.classList.add('dragover');
-  });
-
-  dropzone?.addEventListener('dragleave', () => {
-    dropzone.classList.remove('dragover');
-  });
-
+  dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+  dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
   dropzone?.addEventListener('drop', (e) => {
     e.preventDefault();
     dropzone.classList.remove('dragover');
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleNewFiles(Array.from(e.dataTransfer.files));
-    }
+    if (e.dataTransfer.files?.length) handleNewFiles(Array.from(e.dataTransfer.files));
   });
-
   fileInput?.addEventListener('change', (e) => {
-    if (e.target.files && e.target.files.length > 0) {
-      handleNewFiles(Array.from(e.target.files));
-    }
+    if (e.target.files?.length) handleNewFiles(Array.from(e.target.files));
   });
 
   function handleNewFiles(files) {
     for (const file of files) {
       const type = file.type.startsWith('video/') ? 'VIDEO' : 'IMAGE';
-      const previewUrl = URL.createObjectURL(file);
-      newFilesQueue.push({ file, previewUrl, type });
+      newFilesQueue.push({ file, previewUrl: URL.createObjectURL(file), type });
     }
     renderMediaGallery();
+  }
+
+  async function saveExistingMediaOrder() {
+    if (!promptId || existingMedia.length < 2) return;
+    const order = existingMedia.map((m, i) => ({ id: m.id, sortOrder: i }));
+    try {
+      await api.reorderMedia(promptId, order);
+      toast.success('Media order updated');
+    } catch (err) {
+      toast.error(err.message || 'Failed to reorder media');
+    }
   }
 
   function renderMediaGallery() {
@@ -310,8 +354,8 @@ export async function renderPromptEditor(container, router, options = null) {
 
     if (existingMedia.length === 0 && newFilesQueue.length === 0) {
       grid.innerHTML = `
-        <div style="grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--text-muted); font-size: 0.84rem; background: rgba(0,0,0,0.15); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
-          No visual preview attached yet. Upload at least one image or video.
+        <div style="grid-column: 1 / -1; padding: 20px; text-align: center; color: var(--text-muted); font-size: 0.82rem; background: rgba(0,0,0,0.15); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+          No media attached yet.
         </div>
       `;
       return;
@@ -323,11 +367,21 @@ export async function renderPromptEditor(container, router, options = null) {
       const isVideo = m.mediaType === 'VIDEO';
       const rawUrl = m.mediaUrl || m.secureUrl || m.thumbnailUrl || '';
       const url = rawUrl.replace(/\/c_thumb,g_auto[^\/]*\//, '/c_limit,w_1600/');
-      const mediaTitle = (prompt ? prompt.title : '') || `Attached Asset ${idx + 1}`;
+      const safeTitle = escapeHtml(prompt?.title || `Asset ${idx + 1}`);
       html += `
-        <div class="media-card" data-existing-id="${m.id}" data-url="${url}" data-title="${mediaTitle.replace(/"/g, '&quot;')}" title="Click to view full uncropped image" style="cursor: pointer;">
-          ${isVideo ? `<video src="${m.secureUrl || m.mediaUrl}" muted autoplay loop></video>` : `<img src="${url}" alt="Preview" />`}
-          <span class="media-card-badge">${isVideo ? 'VIDEO' : 'IMAGE'} ${idx === 0 ? '• Primary' : ''}</span>
+        <div class="media-card" data-existing-id="${m.id}" data-url="${escapeHtml(url)}" data-title="${safeTitle}" style="cursor: pointer;">
+          ${isVideo ? `<video src="${escapeHtml(m.secureUrl || m.mediaUrl)}" muted autoplay loop></video>` : `<img src="${escapeHtml(url)}" alt="Preview" />`}
+          <span class="media-card-badge">${isVideo ? 'VIDEO' : 'IMAGE'}${idx === 0 ? ' • Primary' : ''}</span>
+          ${existingMedia.length > 1 ? `
+            <div style="position: absolute; bottom: 8px; left: 8px; display: flex; gap: 4px; z-index: 2;">
+              <button type="button" class="btn-icon media-move-btn" data-idx="${idx}" data-dir="-1" ${idx === 0 ? 'disabled style="opacity:0.4; width:24px; height:24px;"' : 'style="width:24px; height:24px; background:rgba(15,23,42,0.85);"'}>
+                <i data-lucide="chevron-left" style="width: 13px; height: 13px;"></i>
+              </button>
+              <button type="button" class="btn-icon media-move-btn" data-idx="${idx}" data-dir="1" ${idx === existingMedia.length - 1 ? 'disabled style="opacity:0.4; width:24px; height:24px;"' : 'style="width:24px; height:24px; background:rgba(15,23,42,0.85);"'}>
+                <i data-lucide="chevron-right" style="width: 13px; height: 13px;"></i>
+              </button>
+            </div>
+          ` : ''}
           <button type="button" class="media-card-delete delete-existing-media" data-id="${m.id}" title="Remove Media">
             <i data-lucide="trash" style="width: 14px; height: 14px;"></i>
           </button>
@@ -337,11 +391,11 @@ export async function renderPromptEditor(container, router, options = null) {
 
     newFilesQueue.forEach((q, idx) => {
       const isVideo = q.type === 'VIDEO';
-      const mediaTitle = (prompt ? prompt.title : '') || `Queued Asset ${idx + 1}`;
+      const safeTitle = escapeHtml(prompt?.title || `Queued ${idx + 1}`);
       html += `
-        <div class="media-card" data-queue-idx="${idx}" data-url="${q.previewUrl}" data-title="${mediaTitle.replace(/"/g, '&quot;')}" title="Click to view full uncropped image" style="border: 2px dashed var(--accent-cyan); cursor: pointer;">
-          ${isVideo ? `<video src="${q.previewUrl}" muted autoplay loop></video>` : `<img src="${q.previewUrl}" alt="Queued" />`}
-          <span class="media-card-badge" style="background: var(--accent-cyan); color: #000;">Pending Upload</span>
+        <div class="media-card" data-queue-idx="${idx}" data-url="${escapeHtml(q.previewUrl)}" data-title="${safeTitle}" style="border: 2px dashed var(--accent-cyan); cursor: pointer;">
+          ${isVideo ? `<video src="${escapeHtml(q.previewUrl)}" muted autoplay loop></video>` : `<img src="${escapeHtml(q.previewUrl)}" alt="Queued" />`}
+          <span class="media-card-badge" style="background: var(--accent-cyan); color: #000;">Queued</span>
           <button type="button" class="media-card-delete delete-queued-media" data-queue-idx="${idx}" title="Cancel File">
             <i data-lucide="x" style="width: 14px; height: 14px;"></i>
           </button>
@@ -352,40 +406,45 @@ export async function renderPromptEditor(container, router, options = null) {
     grid.innerHTML = html;
     if (window.lucide) window.lucide.createIcons();
 
-    // Click card to open full-screen lightbox
     grid.querySelectorAll('.media-card').forEach((card) => {
       card.addEventListener('click', (e) => {
-        if (e.target.closest('.media-card-delete')) return;
+        if (e.target.closest('.media-card-delete') || e.target.closest('.media-move-btn')) return;
         const url = card.getAttribute('data-url');
-        const title = card.getAttribute('data-title') || (prompt ? prompt.title : 'Prompt Image Preview');
+        const title = card.getAttribute('data-title') || 'Prompt Preview';
         if (url) modal.imageLightbox(url, title);
       });
     });
 
-    grid.querySelectorAll('.delete-existing-media').forEach((btn) => {
+    grid.querySelectorAll('.media-move-btn').forEach((btn) => {
       btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        const dir = parseInt(btn.getAttribute('data-dir'), 10);
+        const target = idx + dir;
+        if (target < 0 || target >= existingMedia.length) return;
+        const [moved] = existingMedia.splice(idx, 1);
+        existingMedia.splice(target, 0, moved);
+        renderMediaGallery();
+        await saveExistingMediaOrder();
+      });
+    });
+
+    grid.querySelectorAll('.delete-existing-media').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const mId = btn.getAttribute('data-id');
         modal.confirm({
           title: 'Remove Media',
-          message: 'Are you sure you want to remove this media asset from the prompt?',
-          confirmText: 'Remove Asset',
+          message: 'Remove this media asset from the prompt?',
+          confirmText: 'Remove',
           confirmType: 'danger',
           onConfirm: async () => {
-            try {
-              if (promptId) {
-                if (typeof api.deletePromptMedia === 'function') {
-                  await api.deletePromptMedia(promptId, mId);
-                } else if (typeof api.deleteMedia === 'function') {
-                  await api.deleteMedia(mId);
-                }
-                toast.success('Media asset removed');
-              }
-              existingMedia = existingMedia.filter((m) => m.id !== mId);
-              renderMediaGallery();
-            } catch (err) {
-              toast.error(err.message || 'Failed to remove media');
+            if (promptId) {
+              await api.deletePromptMedia(promptId, mId);
+              toast.success('Media removed');
             }
+            existingMedia = existingMedia.filter((m) => m.id !== mId);
+            renderMediaGallery();
           },
         });
       });
@@ -402,99 +461,116 @@ export async function renderPromptEditor(container, router, options = null) {
   }
 
   const saveBtn = container.querySelector('#editor-save-btn');
-  saveBtn?.addEventListener('click', async () => {
-    const selectedCategoryBoxes = Array.from(container.querySelectorAll('input[name="editor-category"]:checked'));
-    const categoryIds = selectedCategoryBoxes.map((cb) => cb.value);
+  const saveAnotherBtn = container.querySelector('#editor-save-another-btn');
 
+  async function executeSave({ addAnother = false } = {}) {
+    const categoryIds = Array.from(container.querySelectorAll('input[name="editor-category"]:checked')).map((cb) => cb.value);
     if (categoryIds.length === 0) {
       toast.error('Please select at least one category');
       return;
     }
-
     const categoryId = categoryIds[0];
-    const contentType = container.querySelector('#editor-content-type').value;
-    const status = container.querySelector('#editor-status').value;
-    const promptText = container.querySelector('#editor-prompt-text').value.trim();
 
+    const promptText = container.querySelector('#editor-prompt-text').value.trim();
     if (!promptText) {
       toast.error('Prompt script text is required');
       container.querySelector('#editor-prompt-text').focus();
       return;
     }
 
-    const title = (prompt && prompt.title) || promptText.split('\n')[0].slice(0, 60).trim() || 'Prompt';
-
+    const description = container.querySelector('#editor-description').value.trim();
+    const aiToolId = container.querySelector('#editor-ai-tool')?.value || '';
+    const contentType = container.querySelector('#editor-content-type').value;
+    const status = container.querySelector('#editor-status').value;
     const isPremium = container.querySelector('#editor-is-premium')?.value === 'true';
+    const parseNonNegInt = (selector) => {
+      const parsed = parseInt(container.querySelector(selector)?.value || '0', 10);
+      return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    };
+    const viewCount = parseNonNegInt('#editor-view-count');
+    const favoriteCount = parseNonNegInt('#editor-favorite-count');
+    const copyCount = parseNonNegInt('#editor-copy-count');
+    const shareCount = parseNonNegInt('#editor-share-count');
     const isPriority = container.querySelector('#editor-is-priority')?.checked ?? false;
     const sortOrderVal = isPriority ? parseInt(container.querySelector('#editor-sort-order')?.value || '1', 10) : 0;
     const sortOrder = isNaN(sortOrderVal) ? (isPriority ? 1 : 0) : sortOrderVal;
+    const videoEnabled = container.querySelector('#editor-video-enabled')?.checked ?? false;
 
     const payload = {
-      title,
+      ...(description ? { description } : {}),
+      ...(aiToolId ? { aiToolId } : {}),
       categoryId,
       categoryIds,
       contentType,
       status,
       isPremium,
+      viewCount,
+      favoriteCount,
+      copyCount,
+      shareCount,
       isFeatured: isPriority,
       sortOrder,
+      videoEnabled,
       promptText,
     };
 
-    saveBtn.disabled = true;
-    saveBtn.innerHTML = `<i data-lucide="loader" style="width: 16px; height: 16px; animation: spin 1s linear infinite;"></i> Saving...`;
-    if (window.lucide) window.lucide.createIcons();
+    if (saveBtn) saveBtn.disabled = true;
+    if (saveAnotherBtn) saveAnotherBtn.disabled = true;
+    const activeBtn = addAnother && saveAnotherBtn ? saveAnotherBtn : saveBtn;
+    const origHtml = activeBtn ? activeBtn.innerHTML : '';
+    if (activeBtn) {
+      activeBtn.innerHTML = `<i data-lucide="loader" style="width: 15px; height: 15px; animation: spin 1s linear infinite;"></i> Saving...`;
+      if (window.lucide) window.lucide.createIcons();
+    }
 
     try {
+      let targetIds = [];
       if (isEdit) {
         await api.updatePrompt(promptId, payload);
-        toast.success('Prompt details updated');
+        targetIds = [promptId];
       } else {
         const createRes = await api.createPrompt(payload);
-        const targetIds = (createRes.data && Array.isArray(createRes.data.createdIds))
+        targetIds = (createRes.data && Array.isArray(createRes.data.createdIds))
           ? createRes.data.createdIds
           : [createRes.data.id];
+      }
 
-        toast.success(
-          targetIds.length > 1
-            ? `Prompt published across ${targetIds.length} categories!`
-            : 'Prompt created successfully'
-        );
-
-        if (newFilesQueue.length > 0 && targetIds.length > 0) {
-          saveBtn.innerHTML = `<i data-lucide="upload-cloud" style="width: 16px; height: 16px; animation: pulse 1s infinite;"></i> Uploading Media...`;
+      if (newFilesQueue.length > 0 && targetIds.length > 0) {
+        if (activeBtn) {
+          activeBtn.innerHTML = `<i data-lucide="upload-cloud" style="width: 15px; height: 15px;"></i> Uploading...`;
           if (window.lucide) window.lucide.createIcons();
-
-          for (const targetId of targetIds) {
-            for (let i = 0; i < newFilesQueue.length; i++) {
-              const item = newFilesQueue[i];
-              try {
-                await api.uploadPromptMedia(targetId, item.file);
-              } catch (uploadErr) {
-                toast.error(`Media upload error: ${uploadErr.message}`);
-              }
+        }
+        for (const targetId of targetIds) {
+          for (const item of newFilesQueue) {
+            try {
+              await api.uploadPromptMedia(targetId, item.file);
+            } catch (uploadErr) {
+              toast.error(`Media upload error: ${uploadErr.message}`);
             }
           }
         }
       }
 
-      toast.success('Prompt saved with all visual assets!');
-      router.navigate(returnTo, returnTo === 'prompts' ? { refresh: true } : {});
+      toast.success(isEdit ? 'Prompt updated' : (targetIds.length > 1 ? `Created across ${targetIds.length} categories` : 'Prompt created'));
+      if (addAnother && !isEdit) {
+        renderPromptEditor(container, router, {
+          returnTo,
+          defaults: { categoryIds, aiToolId, contentType, status, isPremium },
+        });
+      } else {
+        router.navigate(returnTo, returnTo === 'prompts' ? { refresh: true } : {});
+      }
     } catch (err) {
       toast.error(err.message || 'Failed to save prompt');
-      saveBtn.disabled = false;
-      saveBtn.innerHTML = `<i data-lucide="check" style="width: 16px; height: 16px;"></i> ${isEdit ? 'Save Changes' : 'Publish & Save'}`;
-      if (window.lucide) window.lucide.createIcons();
+      if (saveBtn) saveBtn.disabled = false;
+      if (saveAnotherBtn) saveAnotherBtn.disabled = false;
+      if (activeBtn) {
+        activeBtn.innerHTML = origHtml;
+        if (window.lucide) window.lucide.createIcons();
+      }
     }
-  });
-}
+  }
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
+  saveBtn?.addEventListener('click', () => executeSave({ addAnother: false }));
+  saveAnotherBtn?.addEventListener('click', () => executeSave({ addAnother: true }));
 }

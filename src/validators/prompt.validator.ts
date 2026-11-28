@@ -24,6 +24,10 @@ export const basePromptSchema = z.object({
   isTrending: z.boolean().optional(),
   isPremium: z.boolean().optional(),
   videoEnabled: z.boolean().optional(),
+  viewCount: z.number().int().min(0).optional(),
+  favoriteCount: z.number().int().min(0).optional(),
+  copyCount: z.number().int().min(0).optional(),
+  shareCount: z.number().int().min(0).optional(),
   /** Tag names or slugs — resolved to Tag rows, creating any that don't exist yet. */
   tagSlugs: z.array(z.string().min(1)).max(20).optional(),
 });

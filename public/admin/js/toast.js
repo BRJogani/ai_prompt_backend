@@ -1,3 +1,5 @@
+import { escapeHtml } from './utils.js';
+
 /**
  * Toast notification utility
  */
@@ -15,7 +17,7 @@ export const toast = {
 
     el.innerHTML = `
       <i data-lucide="${icon}" style="width: 20px; height: 20px; flex-shrink: 0;"></i>
-      <span style="flex: 1;">${message}</span>
+      <span style="flex: 1;">${escapeHtml(message)}</span>
       <button style="background: none; border: none; color: #94a3b8; cursor: pointer;" onclick="this.parentElement.remove()">
         <i data-lucide="x" style="width: 16px; height: 16px;"></i>
       </button>

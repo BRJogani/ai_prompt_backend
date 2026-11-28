@@ -1,6 +1,6 @@
 import { ContentType } from '@prisma/client';
 import { prisma } from '@config/database';
-import { PromptSortOption } from './prompt.repository';
+import { PromptSortOption, attachMultiCategories } from './prompt.repository';
 import { findPublicPromptsWithVideoGate, findPublicPromptByIdWithVideoGate } from './prompt-visibility.service';
 import { NotFoundError } from '@utils/ApiError';
 
@@ -68,6 +68,12 @@ export const publicPromptService = {
     const prompt = await findPublicPromptByIdWithVideoGate(id);
     if (!prompt) throw new NotFoundError('Prompt not found');
 
+    const [enriched] = await attachMultiCategories([prompt]);
+    const categoryMap = new Map<string, any>();
+    for (const c of enriched.categories) {
+      categoryMap.set(c.id, c);
+    }
+
     const matchingPrompts = await prisma.prompt.findMany({
       where: {
         promptText: prompt.promptText,
@@ -78,11 +84,6 @@ export const publicPromptService = {
         category: true,
       },
     });
-
-    const categoryMap = new Map<string, any>();
-    if (prompt.category) {
-      categoryMap.set(prompt.category.id, prompt.category);
-    }
     for (const m of matchingPrompts) {
       if (m.category) {
         categoryMap.set(m.category.id, m.category);
@@ -90,7 +91,7 @@ export const publicPromptService = {
     }
 
     return {
-      ...prompt,
+      ...enriched,
       categories: Array.from(categoryMap.values()),
     };
   },

@@ -12,10 +12,13 @@ export const dashboardRangeEnum = z.enum([
 ]);
 export type DashboardRange = z.infer<typeof dashboardRangeEnum>;
 
+const tzOffsetField = z.coerce.number().int().min(-720).max(840).default(0);
+
 export const dashboardOverviewQuerySchema = z.object({
   range: dashboardRangeEnum.default('today').optional(),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type DashboardOverviewQuery = z.infer<typeof dashboardOverviewQuerySchema>;
 
@@ -25,6 +28,7 @@ export const topPromptsQuerySchema = z.object({
   range: dashboardRangeEnum.default('today').optional(),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type TopPromptsQuery = z.infer<typeof topPromptsQuerySchema>;
 
@@ -33,6 +37,7 @@ export const topCategoriesQuerySchema = z.object({
   range: dashboardRangeEnum.default('today').optional(),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type TopCategoriesQuery = z.infer<typeof topCategoriesQuerySchema>;
 
@@ -55,6 +60,7 @@ export const eventsTimeseriesQuerySchema = z.object({
   range: dashboardRangeEnum.default('today'),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type EventsTimeseriesQuery = z.infer<typeof eventsTimeseriesQuerySchema>;
 
@@ -62,6 +68,7 @@ export const dauTimeseriesQuerySchema = z.object({
   range: dashboardRangeEnum.default('today'),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type DauTimeseriesQuery = z.infer<typeof dauTimeseriesQuerySchema>;
 
@@ -69,5 +76,6 @@ export const engagementStatsQuerySchema = z.object({
   range: dashboardRangeEnum.default('today').optional(),
   from: z.string().optional(),
   to: z.string().optional(),
+  tzOffset: tzOffsetField.optional(),
 });
 export type EngagementStatsQuery = z.infer<typeof engagementStatsQuerySchema>;

@@ -1,30 +1,90 @@
 import { authState, api } from './api.js';
 import { toast } from './toast.js';
+import { escapeHtml } from './utils.js';
 import { renderLogin } from './views/login.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderPrompts } from './views/prompts.js';
+import { renderTopPinned } from './views/topPinned.js';
 import { renderCategories } from './views/categories.js';
 import { renderAiTools } from './views/aiTools.js';
-import { renderTags } from './views/tags.js';
 import { renderAppConfig } from './views/appConfig.js';
 import { renderAdConfig } from './views/adConfig.js';
 import { renderAuditLogs } from './views/auditLogs.js';
 import { renderReports } from './views/reports.js';
 import { renderAdminUsers } from './views/adminUsers.js';
 import { renderPromptEditor } from './views/promptEditor.js';
-import { renderStoreListing } from './views/storeListing.js';
 import { renderPurchases } from './views/purchases.js';
+
+const ROLE_VIEWS = {
+  SUPER_ADMIN: null, // All views allowed
+  CONTENT_ADMIN: new Set([
+    'dashboard', 'prompts', 'top-pinned', 'prompt-editor', 'categories', 'ai-tools', 'reports', 'audit-logs',
+  ]),
+  EDITOR: new Set([
+    'prompts', 'prompt-editor', 'categories', 'ai-tools',
+  ]),
+  ANALYTICS: new Set([
+    'dashboard', 'reports', 'audit-logs',
+  ]),
+};
 
 class AdminApp {
   constructor() {
     this.currentView = 'dashboard';
+    this.currentOptions = {};
     this.root = document.getElementById('app-root');
     this.init();
+  }
+
+  canAccess(viewName) {
+    const role = authState.admin?.role || 'SUPER_ADMIN';
+    const allowed = ROLE_VIEWS[role];
+    return !allowed || allowed.has(viewName);
+  }
+
+  getDefaultView() {
+    const role = authState.admin?.role || 'SUPER_ADMIN';
+    return role === 'EDITOR' ? 'prompts' : 'dashboard';
+  }
+
+  parseHash() {
+    const raw = (window.location.hash || '').replace(/^#/, '');
+    if (!raw) return null;
+    const [view, qs] = raw.split('?');
+    const options = {};
+    if (qs) {
+      new URLSearchParams(qs).forEach((val, key) => {
+        options[key] = val;
+      });
+    }
+    return { view, options };
+  }
+
+  syncHash(viewName, options = {}) {
+    const params = new URLSearchParams();
+    const id = options.id || options.promptId;
+    if (id) params.set('id', id);
+    if (options.returnTo) params.set('returnTo', options.returnTo);
+    const qs = params.toString();
+    const targetHash = `#${viewName}${qs ? `?${qs}` : ''}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
   }
 
   async init() {
     window.addEventListener('auth:unauthorized', () => {
       this.render();
+    });
+
+    window.addEventListener('hashchange', () => {
+      if (!this.isAuthenticated()) return;
+      const parsed = this.parseHash();
+      if (!parsed) return;
+      const nextView = this.canAccess(parsed.view) ? parsed.view : this.getDefaultView();
+      if (nextView !== this.currentView || JSON.stringify(parsed.options) !== JSON.stringify(this.currentOptions)) {
+        this.navigate(nextView, parsed.options, false);
+      }
     });
 
     // Check if token exists
@@ -40,6 +100,14 @@ class AdminApp {
       }
     }
 
+    const parsed = this.parseHash();
+    if (parsed && parsed.view && this.canAccess(parsed.view)) {
+      this.currentView = parsed.view;
+      this.currentOptions = parsed.options;
+    } else {
+      this.currentView = this.getDefaultView();
+    }
+
     this.render();
   }
 
@@ -47,13 +115,17 @@ class AdminApp {
     return !!localStorage.getItem('admin_token');
   }
 
-  navigate(viewName, options = {}) {
-    this.currentView = viewName;
+  navigate(viewName, options = {}, updateHash = true) {
+    const safeView = this.canAccess(viewName) ? viewName : this.getDefaultView();
+    this.currentView = safeView;
+    this.currentOptions = options;
+    if (updateHash) this.syncHash(safeView, options);
     this.renderMainContent(options);
 
-    // Update active nav link
+    // Update active nav link (treat prompt-editor as prompts)
+    const activeNav = safeView === 'prompt-editor' ? 'prompts' : safeView;
     document.querySelectorAll('.nav-item').forEach((item) => {
-      if (item.getAttribute('data-view') === viewName) {
+      if (item.getAttribute('data-view') === activeNav) {
         item.classList.add('active');
       } else {
         item.classList.remove('active');
@@ -115,82 +187,75 @@ class AdminApp {
           </div>
 
           <!-- Navigation Links -->
-          <div class="sidebar-nav">
+          <nav class="sidebar-nav" aria-label="Main navigation">
             <a class="nav-item ${this.currentView === 'dashboard' ? 'active' : ''}" data-view="dashboard" data-tooltip="Dashboard" title="Dashboard">
-              <i data-lucide="home" style="width: 19px; height: 19px;"></i>
+              <i data-lucide="layout-dashboard" style="width: 18px; height: 18px;"></i>
               <span class="nav-label">Dashboard</span>
             </a>
 
-            <a class="nav-item ${this.currentView === 'prompts' ? 'active' : ''}" data-view="prompts" data-tooltip="Prompts" title="Prompts">
-              <i data-lucide="file-text" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Prompts</span>
-            </a>
+            <div class="nav-group" data-group="content">
+              <span class="nav-section-title">Content</span>
+              <a class="nav-item ${this.currentView === 'prompts' || this.currentView === 'prompt-editor' ? 'active' : ''}" data-view="prompts" data-tooltip="Prompts" title="Prompts">
+                <i data-lucide="file-text" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Prompts</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'top-pinned' ? 'active' : ''}" data-view="top-pinned" data-tooltip="Top Pinned" title="Top Pinned Showcase">
+                <i data-lucide="pin" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Top Pinned</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'categories' ? 'active' : ''}" data-view="categories" data-tooltip="Categories" title="Categories">
+                <i data-lucide="folder" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Categories</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'ai-tools' ? 'active' : ''}" data-view="ai-tools" data-tooltip="AI Tools" title="AI Tools">
+                <i data-lucide="cpu" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">AI Tools</span>
+              </a>
+            </div>
 
-            <a class="nav-item ${this.currentView === 'categories' ? 'active' : ''}" data-view="categories" data-tooltip="Categories" title="Categories">
-              <i data-lucide="folder" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Categories</span>
-            </a>
+            <div class="nav-group" data-group="growth">
+              <span class="nav-section-title">App &amp; Growth</span>
+              <a class="nav-item ${this.currentView === 'ad-config' ? 'active' : ''}" data-view="ad-config" data-tooltip="Ad Config" title="Ad Config">
+                <i data-lucide="megaphone" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Ad Config</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'purchases' ? 'active' : ''}" data-view="purchases" data-tooltip="Purchases" title="Purchases">
+                <i data-lucide="crown" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Purchases</span>
+                <span class="nav-badge badge-iap">IAP</span>
+              </a>
+            </div>
 
-            <a class="nav-item ${this.currentView === 'ai-tools' ? 'active' : ''}" data-view="ai-tools" data-tooltip="AI Tools" title="AI Tools">
-              <i data-lucide="cpu" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">AI Tools</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'tags' ? 'active' : ''}" data-view="tags" data-tooltip="Tags" title="Tags">
-              <i data-lucide="tag" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Tags</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'admin-users' ? 'active' : ''}" data-view="admin-users" data-tooltip="Users" title="Users">
-              <i data-lucide="users" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Users</span>
-            </a>
-
-            <!-- APPS Section Divider -->
-            <span class="nav-section-title">APPS</span>
-
-            <a class="nav-item ${this.currentView === 'reports' ? 'active' : ''}" data-view="reports" data-tooltip="Reports" title="Reports">
-              <i data-lucide="flag" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Reports</span>
-              <span class="nav-badge reports-badge" style="display: none;"></span>
-              <span class="nav-corner-badge reports-corner-badge" style="display: none;"></span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'app-config' ? 'active' : ''}" data-view="app-config" data-tooltip="Settings" title="Settings">
-              <i data-lucide="settings" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Settings</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'ad-config' ? 'active' : ''}" data-view="ad-config" data-tooltip="Ad Config" title="Ad Config">
-              <i data-lucide="link" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Ad Config</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'store-listing' ? 'active' : ''}" data-view="store-listing" data-tooltip="Play Store Listing" title="Play Store Listing">
-              <i data-lucide="play-circle" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Play Store Listing</span>
-              <span class="nav-badge badge-aso">ASO</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'purchases' ? 'active' : ''}" data-view="purchases" data-tooltip="Purchases" title="Purchases">
-              <i data-lucide="crown" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Purchases</span>
-              <span class="nav-badge badge-iap">IAP</span>
-            </a>
-
-            <a class="nav-item ${this.currentView === 'audit-logs' ? 'active' : ''}" data-view="audit-logs" data-tooltip="Audit Trail" title="Audit Trail">
-              <i data-lucide="shield" style="width: 19px; height: 19px;"></i>
-              <span class="nav-label">Audit Trail</span>
-            </a>
-          </div>
+            <div class="nav-group" data-group="system">
+              <span class="nav-section-title">System</span>
+              <a class="nav-item ${this.currentView === 'reports' ? 'active' : ''}" data-view="reports" data-tooltip="Reports" title="Reports">
+                <i data-lucide="flag" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Reports</span>
+                <span class="nav-badge reports-badge" style="display: none;"></span>
+                <span class="nav-corner-badge reports-corner-badge" style="display: none;"></span>
+              </a>
+              <a class="nav-item ${this.currentView === 'app-config' ? 'active' : ''}" data-view="app-config" data-tooltip="Settings" title="Settings">
+                <i data-lucide="sliders-horizontal" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Settings</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'admin-users' ? 'active' : ''}" data-view="admin-users" data-tooltip="Users" title="Admin Users">
+                <i data-lucide="users" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Users</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'audit-logs' ? 'active' : ''}" data-view="audit-logs" data-tooltip="Audit Trail" title="Audit Trail">
+                <i data-lucide="shield-check" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Audit Trail</span>
+              </a>
+            </div>
+          </nav>
 
           <!-- Expanded Footer Profile -->
           <div class="sidebar-footer-expanded">
             <div class="drawer-user-card">
               <div class="drawer-avatar">${initials}</div>
               <div class="drawer-user-info">
-                <span class="drawer-user-name" title="${admin.name || 'Admin'}">${admin.name || 'Admin'}</span>
-                <span class="drawer-user-role">${admin.role || 'Admin'}</span>
+                <span class="drawer-user-name" title="${escapeHtml(admin.name || 'Admin')}">${escapeHtml(admin.name || 'Admin')}</span>
+                <span class="drawer-user-role">${escapeHtml(admin.role || 'Admin')}</span>
               </div>
             </div>
             <button class="drawer-logout-btn" id="logout-btn" title="Sign Out" aria-label="Sign Out">
@@ -220,9 +285,9 @@ class AdminApp {
             </div>
 
             <div class="nav-actions">
-              <div class="system-status-pill">
-                <span class="status-dot"></span>
-                <span>MongoDB Atlas &bull; Live</span>
+              <div class="system-status-pill" id="system-health-pill" title="API & PostgreSQL health">
+                <span class="status-dot" id="system-health-dot"></span>
+                <span id="system-health-text">Checking API...</span>
               </div>
 
               <a href="/api/docs" target="_blank" class="btn btn-secondary btn-sm" id="top-nav-api-docs">
@@ -296,6 +361,23 @@ class AdminApp {
 
     mobileBackdrop?.addEventListener('click', closeMobileSidebar);
 
+    // Hide nav items not accessible by current role, and collapse empty groups
+    this.root.querySelectorAll('.nav-item[data-view]').forEach((item) => {
+      const view = item.getAttribute('data-view');
+      if (view && !this.canAccess(view)) {
+        item.style.display = 'none';
+      }
+    });
+    this.root.querySelectorAll('.nav-group').forEach((group) => {
+      const hasVisible = Array.from(group.querySelectorAll('.nav-item')).some((i) => i.style.display !== 'none');
+      if (!hasVisible) group.style.display = 'none';
+    });
+
+    // Ensure currentView is allowed after login
+    if (!this.canAccess(this.currentView)) {
+      this.currentView = this.getDefaultView();
+    }
+
     // Bind sidebar item clicks
     this.root.querySelectorAll('.nav-item').forEach((item) => {
       item.addEventListener('click', (e) => {
@@ -316,20 +398,11 @@ class AdminApp {
     this.root.querySelector('#logout-btn')?.addEventListener('click', handleSignOut);
     collapsedAvatarBtn?.addEventListener('click', handleSignOut);
 
+    // Live health status check
+    this.refreshHealthStatus();
+
     // Fetch pending reports count to populate badge
-    api.getReports({ status: 'PENDING', limit: 1 }).then((res) => {
-      const count = res?.meta?.total || 0;
-      if (count > 0) {
-        this.root.querySelectorAll('.reports-badge').forEach((b) => {
-          b.textContent = count;
-          b.style.display = 'inline-flex';
-        });
-        this.root.querySelectorAll('.reports-corner-badge').forEach((b) => {
-          b.textContent = count;
-          b.style.display = 'flex';
-        });
-      }
-    }).catch(() => {});
+    this.refreshPendingReportsBadge();
 
     // Bind API Docs link to include current session token
     const apiDocsLink = this.root.querySelector('#top-nav-api-docs');
@@ -343,12 +416,53 @@ class AdminApp {
     }
 
     // Render initial view
-    this.renderMainContent();
+    this.renderMainContent(this.currentOptions);
+  }
+
+  refreshHealthStatus() {
+    const dot = this.root.querySelector('#system-health-dot');
+    const text = this.root.querySelector('#system-health-text');
+    if (!dot || !text) return;
+
+    api.getHealth().then((res) => {
+      const d = res?.data;
+      if (d?.database === 'up' && d?.status === 'ok') {
+        dot.className = 'status-dot';
+        text.textContent = `PostgreSQL • ${d.responseTimeMs ?? 0}ms`;
+      } else {
+        dot.className = 'status-dot status-degraded';
+        text.textContent = 'API Degraded';
+      }
+    }).catch(() => {
+      dot.className = 'status-dot status-down';
+      text.textContent = 'API Offline';
+    });
+  }
+
+  refreshPendingReportsBadge() {
+    if (!this.canAccess('reports')) return;
+    api.getReports({ status: 'PENDING', limit: 1 }).then((res) => {
+      const count = res?.pagination?.total || 0;
+      this.root.querySelectorAll('.reports-badge').forEach((b) => {
+        b.textContent = count;
+        b.style.display = count > 0 ? 'inline-flex' : 'none';
+      });
+      this.root.querySelectorAll('.reports-corner-badge').forEach((b) => {
+        b.textContent = count;
+        b.style.display = count > 0 ? 'flex' : 'none';
+      });
+    }).catch(() => {});
   }
 
   renderMainContent(options = {}) {
     const container = document.getElementById('main-content');
     if (!container) return;
+
+    // Clean up view-level window scroll listeners on navigation
+    if (window.__promptsScrollHandler) {
+      window.removeEventListener('scroll', window.__promptsScrollHandler);
+      window.__promptsScrollHandler = null;
+    }
 
     switch (this.currentView) {
       case 'dashboard':
@@ -356,6 +470,9 @@ class AdminApp {
         break;
       case 'prompts':
         renderPrompts(container, this, options);
+        break;
+      case 'top-pinned':
+        renderTopPinned(container, this);
         break;
       case 'prompt-editor':
         renderPromptEditor(container, this, options);
@@ -366,17 +483,11 @@ class AdminApp {
       case 'ai-tools':
         renderAiTools(container, options);
         break;
-      case 'tags':
-        renderTags(container, options);
-        break;
       case 'app-config':
         renderAppConfig(container, options);
         break;
       case 'ad-config':
         renderAdConfig(container, options);
-        break;
-      case 'store-listing':
-        renderStoreListing(container, options);
         break;
       case 'purchases':
         renderPurchases(container, this);

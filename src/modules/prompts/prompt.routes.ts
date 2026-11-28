@@ -40,6 +40,11 @@ adminPromptRouter.put(
   authorize(...CONTENT_MANAGE_ROLES),
   promptController.reorderTopPinned,
 );
+adminPromptRouter.patch(
+  '/top-pinned/schedule',
+  authorize(...CONTENT_MANAGE_ROLES),
+  promptController.updateTopPinnedSchedule,
+);
 
 adminPromptRouter.get(
   '/:id',

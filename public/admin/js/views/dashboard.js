@@ -1,15 +1,45 @@
 import { api } from '../api.js';
 import { toast } from '../toast.js';
 import { modal } from '../modal.js';
+import { escapeHtml } from '../utils.js';
 
 let timeseriesChart = null;
 let currentFilterRange = 'today'; // Default filter: today!
 let customFromDate = '';
 let customToDate = '';
 let currentTimeseriesType = 'dau'; // 'dau' or 'events'
+let currentEventTypeFilter = '';
 let currentTopPromptMetric = 'viewCount';
 let cachedTopPrompts = [];
 let cachedTopCategories = [];
+
+function getPromptCatNames(p) {
+  if (Array.isArray(p?.categories) && p.categories.length) {
+    return p.categories.map((c) => c.name).filter(Boolean).join(', ');
+  }
+  return p?.category?.name || 'Uncategorized';
+}
+
+function getPromptSnippet(p, maxLen = 58) {
+  const raw = (p?.promptText || p?.title || 'Prompt item').replace(/\s+/g, ' ').trim();
+  return raw.length > maxLen ? `${raw.slice(0, maxLen)}…` : raw;
+}
+
+function getPromptStatValue(p, metric, range) {
+  if (range === 'all_time') {
+    const val = p?.[metric] ?? 0;
+    return metric === 'trendingScore' ? Math.round(val * 10) / 10 : val;
+  }
+  switch (metric) {
+    case 'copyCount': return p?.periodCopies ?? 0;
+    case 'favoriteCount': return p?.periodFavorites ?? 0;
+    case 'shareCount': return p?.periodShares ?? 0;
+    case 'trendingScore': return p?.periodScore ?? 0;
+    case 'viewCount':
+    default:
+      return p?.periodViews ?? 0;
+  }
+}
 
 function getFilterLabel(range, from, to) {
   switch (range) {
@@ -30,14 +60,19 @@ export async function renderDashboard(container, app) {
       <!-- Header Banner -->
       <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
         <div>
-          <h1 class="view-title">Overview & Statistics</h1>
-          <p class="view-subtitle">Real-time platform metrics, telemetry, content engagement, and category explorations</p>
+          <h1 class="view-title">Overview</h1>
+          <p class="view-subtitle">Platform metrics & content engagement</p>
         </div>
-        <div style="display: flex; gap: 10px;">
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+          ${app?.canAccess?.('prompt-editor') ? `
+            <button class="btn btn-primary" id="dash-new-prompt-btn">
+              <i data-lucide="plus" style="width: 15px; height: 15px;"></i> New Prompt
+            </button>
+          ` : ''}
           <button class="btn btn-secondary" id="refresh-dashboard-btn">
             <i data-lucide="refresh-cw" style="width: 15px; height: 15px;"></i> Refresh
           </button>
-          <button class="btn btn-primary" id="recalc-trending-btn">
+          <button class="btn btn-secondary" id="recalc-trending-btn">
             <i data-lucide="trending-up" style="width: 15px; height: 15px;"></i> Recalculate Trending
           </button>
         </div>
@@ -67,11 +102,11 @@ export async function renderDashboard(container, app) {
         <div id="custom-date-picker-box" style="display: ${currentFilterRange === 'custom' ? 'flex' : 'none'}; align-items: center; gap: 8px; flex-wrap: wrap;">
           <div style="display: flex; align-items: center; gap: 6px;">
             <label style="font-size: 0.76rem; color: #94a3b8;">From:</label>
-            <input type="date" id="custom-from-input" class="input-text" style="padding: 4px 8px; font-size: 0.78rem; width: auto; background: var(--bg-surface); color: #fff; border-radius: 6px; border: 1px solid var(--border-color);" value="${customFromDate}" />
+            <input type="date" id="custom-from-input" class="input-text" style="padding: 4px 8px; font-size: 0.78rem; width: auto; color-scheme: dark; background: var(--bg-surface); color: #fff; border-radius: 6px; border: 1px solid var(--border-color);" value="${customFromDate}" />
           </div>
           <div style="display: flex; align-items: center; gap: 6px;">
             <label style="font-size: 0.76rem; color: #94a3b8;">To:</label>
-            <input type="date" id="custom-to-input" class="input-text" style="padding: 4px 8px; font-size: 0.78rem; width: auto; background: var(--bg-surface); color: #fff; border-radius: 6px; border: 1px solid var(--border-color);" value="${customToDate}" />
+            <input type="date" id="custom-to-input" class="input-text" style="padding: 4px 8px; font-size: 0.78rem; width: auto; color-scheme: dark; background: var(--bg-surface); color: #fff; border-radius: 6px; border: 1px solid var(--border-color);" value="${customToDate}" />
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="apply-custom-range-btn" style="padding: 4px 12px; font-size: 0.78rem;">
             Apply
@@ -147,6 +182,39 @@ export async function renderDashboard(container, app) {
         </div>
       </div>
 
+      <!-- Platform, Drafts & Showcase Quick Strip -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;">
+        <div class="card" style="padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+          <div>
+            <div style="font-size: 0.74rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">Devices & Pro Users</div>
+            <div id="dash-platform-summary" style="font-size: 0.85rem; color: #e2e8f0; margin-top: 4px;">Android: -- &bull; iOS: -- &bull; PRO: --</div>
+          </div>
+          <div style="width: 34px; height: 34px; border-radius: 8px; background: rgba(56, 189, 248, 0.14); color: #38bdf8; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <i data-lucide="smartphone" style="width: 17px; height: 17px;"></i>
+          </div>
+        </div>
+
+        <div class="card" style="padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+          <div style="min-width: 0;">
+            <div style="font-size: 0.74rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">Top Pinned Showcase</div>
+            <div id="dash-showcase-summary" style="font-size: 0.85rem; color: #e2e8f0; margin-top: 4px;">-- active &bull; -- scheduled</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="dash-open-pinned-btn" style="flex-shrink: 0; font-size: 0.76rem;">
+            Manage Pins
+          </button>
+        </div>
+
+        <div class="card" style="padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+          <div style="min-width: 0;">
+            <div style="font-size: 0.74rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">Content Library</div>
+            <div id="dash-library-summary" style="font-size: 0.85rem; color: #e2e8f0; margin-top: 4px;">-- Images &bull; -- Videos &bull; -- Drafts</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="dash-open-drafts-btn" style="flex-shrink: 0; font-size: 0.76rem;">
+            Drafts
+          </button>
+        </div>
+      </div>
+
       <!-- Timeseries Activity & DAU Chart -->
       <div class="card" style="padding: 20px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
@@ -157,11 +225,21 @@ export async function renderDashboard(container, app) {
             </h3>
             <span style="font-size: 0.8rem; color: var(--text-muted);" id="chart-sub-text">Unique active devices connected per day</span>
           </div>
-          <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <select id="chart-event-type-select" class="input-select" style="display: ${currentTimeseriesType === 'events' ? 'inline-block' : 'none'}; width: auto; padding: 4px 10px; font-size: 0.78rem;">
+              <option value="" ${currentEventTypeFilter === '' ? 'selected' : ''}>All Events</option>
+              <option value="PROMPT_VIEW" ${currentEventTypeFilter === 'PROMPT_VIEW' ? 'selected' : ''}>Prompt Views</option>
+              <option value="PROMPT_COPY" ${currentEventTypeFilter === 'PROMPT_COPY' ? 'selected' : ''}>Prompt Copies</option>
+              <option value="PROMPT_FAVORITE" ${currentEventTypeFilter === 'PROMPT_FAVORITE' ? 'selected' : ''}>Favorites</option>
+              <option value="PROMPT_SHARE" ${currentEventTypeFilter === 'PROMPT_SHARE' ? 'selected' : ''}>Shares</option>
+              <option value="CATEGORY_VIEW" ${currentEventTypeFilter === 'CATEGORY_VIEW' ? 'selected' : ''}>Category Views</option>
+              <option value="SEARCH" ${currentEventTypeFilter === 'SEARCH' ? 'selected' : ''}>Searches</option>
+              <option value="APP_OPEN" ${currentEventTypeFilter === 'APP_OPEN' ? 'selected' : ''}>App Opens</option>
+            </select>
             <!-- Metric Type Toggle: DAU vs Events -->
             <div style="display: inline-flex; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden;">
               <button type="button" class="btn btn-sm ${currentTimeseriesType === 'dau' ? 'btn-primary' : 'btn-secondary'} chart-type-btn" data-type="dau" style="border-radius: 0; padding: 4px 10px; font-size: 0.78rem;">DAU Users</button>
-              <button type="button" class="btn btn-sm ${currentTimeseriesType === 'events' ? 'btn-primary' : 'btn-secondary'} chart-type-btn" data-type="events" style="border-radius: 0; padding: 4px 10px; font-size: 0.78rem;">All Events</button>
+              <button type="button" class="btn btn-sm ${currentTimeseriesType === 'events' ? 'btn-primary' : 'btn-secondary'} chart-type-btn" data-type="events" style="border-radius: 0; padding: 4px 10px; font-size: 0.78rem;">Events</button>
             </div>
           </div>
         </div>
@@ -256,6 +334,9 @@ export async function renderDashboard(container, app) {
   if (window.lucide) window.lucide.createIcons();
 
   // Bind Header Controls
+  container.querySelector('#dash-new-prompt-btn')?.addEventListener('click', () => {
+    app?.navigate('prompt-editor', { returnTo: 'dashboard' });
+  });
   container.querySelector('#refresh-dashboard-btn')?.addEventListener('click', () => loadAllDashboardData(container, app));
 
   container.querySelector('#recalc-trending-btn')?.addEventListener('click', async () => {
@@ -274,6 +355,12 @@ export async function renderDashboard(container, app) {
 
   container.querySelector('#view-pending-reports-btn')?.addEventListener('click', () => {
     if (app) app.navigate('reports');
+  });
+  container.querySelector('#dash-open-pinned-btn')?.addEventListener('click', () => {
+    if (app) app.navigate('top-pinned');
+  });
+  container.querySelector('#dash-open-drafts-btn')?.addEventListener('click', () => {
+    if (app) app.navigate('prompts', { status: 'DRAFT' });
   });
 
   // Time Filter Buttons
@@ -341,8 +428,15 @@ export async function renderDashboard(container, app) {
       currentTimeseriesType = btn.getAttribute('data-type') || 'dau';
       container.querySelectorAll('.chart-type-btn').forEach((b) => (b.className = 'btn btn-sm btn-secondary chart-type-btn'));
       btn.className = 'btn btn-sm btn-primary chart-type-btn';
+      const evSelect = container.querySelector('#chart-event-type-select');
+      if (evSelect) evSelect.style.display = currentTimeseriesType === 'events' ? 'inline-block' : 'none';
       loadTimeseriesData(container);
     });
+  });
+
+  container.querySelector('#chart-event-type-select')?.addEventListener('change', (e) => {
+    currentEventTypeFilter = e.target.value;
+    loadTimeseriesData(container);
   });
 
   // Top Prompts Metric Filter
@@ -384,7 +478,7 @@ async function loadOverviewStats(container) {
     const data = res.data;
     if (!data) return;
 
-    const { users, content, engagement, pendingReports } = data;
+    const { users, content, engagement, exploration, showcase, pendingReports } = data;
 
     // Pending reports alert
     const alertEl = container.querySelector('#pending-reports-alert');
@@ -468,13 +562,29 @@ async function loadOverviewStats(container) {
     // Copies Card
     if (elCopies) elCopies.textContent = (engagement?.totalCopies || 0).toLocaleString();
     if (elCopiesSub) {
-      elCopiesSub.textContent = `${engagement?.copyConversionRate || '0%'} copy rate • ${(engagement?.uniqueCopiers || 0).toLocaleString()} unique copiers`;
+      elCopiesSub.textContent = `${engagement?.copyConversionRate || '0%'} copy rate • ${(engagement?.uniqueCopiers || 0).toLocaleString()} copiers • ${(engagement?.totalShares || 0).toLocaleString()} shares`;
     }
 
     // Views Card
     if (elViews) elViews.textContent = (engagement?.totalViews || 0).toLocaleString();
     if (elEngagementSub) {
-      elEngagementSub.textContent = `${(engagement?.uniqueViewers || 0).toLocaleString()} unique viewers • ${(engagement?.totalFavorites || 0).toLocaleString()} saves`;
+      elEngagementSub.textContent = `${(engagement?.uniqueViewers || 0).toLocaleString()} viewers • ${(engagement?.totalFavorites || 0).toLocaleString()} saves • ${(exploration?.totalSearches || 0).toLocaleString()} searches`;
+    }
+
+    // Platform, Showcase & Library Strip
+    const elPlatform = container.querySelector('#dash-platform-summary');
+    if (elPlatform) {
+      const pb = users?.platformBreakdown || {};
+      elPlatform.textContent = `Android: ${(pb.ANDROID || 0).toLocaleString()} • iOS: ${(pb.IOS || 0).toLocaleString()} • PRO: ${(users?.premiumUsers || 0).toLocaleString()}`;
+    }
+    const elShowcase = container.querySelector('#dash-showcase-summary');
+    if (elShowcase) {
+      const expTxt = showcase?.expiringTodayCount ? ` • ${showcase.expiringTodayCount} ending today` : '';
+      elShowcase.textContent = `${showcase?.activePinnedCount ?? 0} active • ${showcase?.scheduledPinnedCount ?? 0} scheduled${expTxt}`;
+    }
+    const elLibrary = container.querySelector('#dash-library-summary');
+    if (elLibrary) {
+      elLibrary.textContent = `${(content?.totalImages || 0).toLocaleString()} Images • ${(content?.totalVideos || 0).toLocaleString()} Videos • ${(content?.draftPrompts || 0).toLocaleString()} Drafts`;
     }
   } catch (err) {
     console.error('Failed to load overview data', err);
@@ -491,7 +601,7 @@ async function loadTimeseriesData(container) {
       const res = await api.getDauTimeseries(currentFilterRange, customFromDate, customToDate);
       timeseries = res.data || [];
     } else {
-      const res = await api.getEventsTimeseries(currentFilterRange, undefined, customFromDate, customToDate);
+      const res = await api.getEventsTimeseries(currentFilterRange, currentEventTypeFilter || undefined, customFromDate, customToDate);
       timeseries = res.data || [];
     }
 
@@ -601,7 +711,9 @@ async function loadTopPromptsData(container, app) {
             const media = p.media && p.media.length > 0 ? p.media[0] : null;
             const thumbUrl = media ? (media.thumbnailUrl || media.secureUrl) : '';
             const isVideo = media && media.mediaType === 'VIDEO';
-            const statValue = currentFilterRange === 'all_time' ? (p[currentTopPromptMetric] || 0) : (p.periodViews ?? p[currentTopPromptMetric] ?? 0);
+            const catNames = getPromptCatNames(p);
+            const snippet = getPromptSnippet(p);
+            const statValue = getPromptStatValue(p, currentTopPromptMetric, currentFilterRange);
 
             return `
               <tr class="clickable-prompt-row" data-prompt-id="${p.id}" style="cursor: pointer;">
@@ -609,7 +721,7 @@ async function loadTopPromptsData(container, app) {
                   #${idx + 1}
                 </td>
                 <td style="padding: 6px 8px;">
-                  <div class="prompt-thumb-box" data-url="${media?.secureUrl || thumbUrl}" data-title="${escapeHtml(p.title)}" style="width: 46px; height: 46px; border-radius: 8px; overflow: hidden; background: #0f172a; border: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; position: relative;">
+                  <div class="prompt-thumb-box" data-url="${media?.secureUrl || thumbUrl}" data-title="${escapeHtml(catNames)}" style="width: 46px; height: 46px; border-radius: 8px; overflow: hidden; background: #0f172a; border: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; position: relative;">
                     ${thumbUrl ? `
                       <img src="${thumbUrl}" alt="Thumb" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'" />
                     ` : `
@@ -621,14 +733,11 @@ async function loadTopPromptsData(container, app) {
                   </div>
                 </td>
                 <td>
-                  <div style="font-weight: 600; color: #fff; font-size: 0.88rem; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                    ${escapeHtml(p.title)}
+                  <div style="font-weight: 600; color: var(--accent-cyan); font-size: 0.84rem; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    ${escapeHtml(catNames)}
                   </div>
-                  <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px;">
-                    ${p.category ? `<span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; font-size: 0.7rem; padding: 1px 6px;">${escapeHtml(p.category.name)}</span>` : ''}
-                    <span style="font-size: 0.72rem; color: var(--text-muted);">
-                      ${p.viewCount} views &bull; ${p.copyCount} copies
-                    </span>
+                  <div style="font-size: 0.74rem; color: var(--text-secondary); max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">
+                    ${escapeHtml(snippet)}
                   </div>
                 </td>
                 <td style="text-align: right;">
@@ -740,7 +849,7 @@ async function loadTopCategoriesData(container, app) {
     topCatEl.querySelectorAll('.clickable-cat-row').forEach((row) => {
       row.addEventListener('click', () => {
         const id = row.getAttribute('data-cat-id');
-        if (id && app) app.navigate('categories');
+        if (id && app) app.navigate('prompts', { categoryId: id });
       });
     });
   } catch (err) {
@@ -828,6 +937,8 @@ async function loadDetailedEngagementData(container, app) {
               ${promptList.slice(0, 15).map((p) => {
                 const media = p.media && p.media.length > 0 ? p.media[0] : null;
                 const thumb = media?.thumbnailUrl || media?.secureUrl || '';
+                const catNames = getPromptCatNames(p);
+                const snippet = getPromptSnippet(p, 42);
                 return `
                   <tr class="clickable-prompt-row" data-prompt-id="${p.id}" style="cursor: pointer;">
                     <td>
@@ -835,8 +946,9 @@ async function loadDetailedEngagementData(container, app) {
                         <div style="width: 32px; height: 32px; border-radius: 6px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: flex; align-items: center; justify-content: center;">
                           ${thumb ? `<img src="${thumb}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'" />` : `<i data-lucide="image" style="width: 14px; height: 14px; color: var(--text-muted);"></i>`}
                         </div>
-                        <div style="max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: #fff;">
-                          ${escapeHtml(p.title)}
+                        <div style="min-width: 0; max-width: 170px;">
+                          <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--accent-cyan); font-size: 0.78rem;">${escapeHtml(catNames)}</div>
+                          <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 0.7rem;">${escapeHtml(snippet)}</div>
                         </div>
                       </div>
                     </td>
@@ -905,7 +1017,7 @@ async function showAllPromptsModal(app) {
       <div class="modal-body" style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px;">
         <!-- Filter Controls -->
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-          <input type="text" id="all-prompts-search" class="input-text" placeholder="Search prompts by title or category..." style="flex: 1; min-width: 200px; padding: 7px 12px; font-size: 0.85rem;" />
+          <input type="text" id="all-prompts-search" class="input-text" placeholder="Search prompts by category or script..." style="flex: 1; min-width: 200px; padding: 7px 12px; font-size: 0.85rem;" />
           <div style="display: flex; align-items: center; gap: 8px;">
             <span style="font-size: 0.8rem; color: var(--text-muted);">Sort By:</span>
             <select id="all-prompts-sort-select" class="input-select" style="padding: 6px 12px; font-size: 0.82rem;">
@@ -968,7 +1080,9 @@ async function showAllPromptsModal(app) {
     const filtered = allPrompts.filter((p) => {
       if (!searchTerm) return true;
       const q = searchTerm.toLowerCase();
-      return (p.title || '').toLowerCase().includes(q) || (p.category?.name || '').toLowerCase().includes(q);
+      return (p.promptText || '').toLowerCase().includes(q)
+        || getPromptCatNames(p).toLowerCase().includes(q)
+        || (p.title || '').toLowerCase().includes(q);
     });
 
     if (countLabel) countLabel.textContent = `Showing ${filtered.length} of ${allPrompts.length} prompts`;
@@ -984,7 +1098,7 @@ async function showAllPromptsModal(app) {
           <tr>
             <th style="width: 44px; text-align: center;">#</th>
             <th style="width: 54px;">Media</th>
-            <th>Title & Category</th>
+            <th>Category & Prompt</th>
             <th style="text-align: center;">Views (Users)</th>
             <th style="text-align: center;">Copies (Users)</th>
             <th style="text-align: center;">Saves</th>
@@ -997,6 +1111,8 @@ async function showAllPromptsModal(app) {
             const media = p.media && p.media.length > 0 ? p.media[0] : null;
             const thumb = media?.thumbnailUrl || media?.secureUrl || '';
             const isVideo = media && media.mediaType === 'VIDEO';
+            const catNames = getPromptCatNames(p);
+            const snippet = getPromptSnippet(p, 56);
 
             return `
               <tr>
@@ -1010,11 +1126,11 @@ async function showAllPromptsModal(app) {
                   </div>
                 </td>
                 <td>
-                  <div style="font-weight: 600; color: #fff; max-width: 250px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                    ${escapeHtml(p.title)}
+                  <div style="font-weight: 600; color: var(--accent-cyan); font-size: 0.84rem; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    ${escapeHtml(catNames)}
                   </div>
-                  <div style="margin-top: 2px;">
-                    ${p.category ? `<span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; font-size: 0.7rem; padding: 1px 6px;">${escapeHtml(p.category.name)}</span>` : ''}
+                  <div style="font-size: 0.74rem; color: var(--text-secondary); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">
+                    ${escapeHtml(snippet)}
                   </div>
                 </td>
                 <td style="text-align: center;">
@@ -1026,7 +1142,7 @@ async function showAllPromptsModal(app) {
                   <div style="font-size: 0.7rem; color: var(--text-muted);">${p.uniqueCopiers || p.copyCount} users</div>
                 </td>
                 <td style="text-align: center; color: #f43f5e; font-weight: 600;">
-                  ${(p.favoriteCount || 0).toLocaleString()}
+                  ${(currentFilterRange === 'all_time' ? (p.favoriteCount || 0) : (p.periodFavorites ?? 0)).toLocaleString()}
                 </td>
                 <td style="text-align: center;">
                   <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; font-weight: 700;">
@@ -1219,7 +1335,7 @@ async function showAllCategoriesModal(app) {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-id');
         close();
-        if (id && app) app.navigate('categories');
+        if (id && app) app.navigate('prompts', { categoryId: id });
       });
     });
   }
@@ -1230,14 +1346,4 @@ async function showAllCategoriesModal(app) {
   });
 
   fetchAndRender();
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
 }

@@ -1,6 +1,7 @@
 import { api, authState } from '../api.js';
 import { toast } from '../toast.js';
 import { modal } from '../modal.js';
+import { escapeHtml } from '../utils.js';
 
 let currentRoleFilter = '';
 let currentPage = 1;
@@ -141,11 +142,11 @@ async function loadAdminUsersData(container, isSuperAdmin) {
               <td>
                 <div style="display: flex; align-items: center; gap: 12px;">
                   <div class="user-avatar" style="width: 36px; height: 36px; font-size: 0.9rem; flex-shrink: 0;">
-                    ${(u.name || 'A')[0].toUpperCase()}
+                    ${escapeHtml((u.name || 'A')[0].toUpperCase())}
                   </div>
                   <div>
-                    <div style="font-weight: 600; color: #f1f5f9; font-size: 0.9rem;">${u.name}</div>
-                    <div style="font-size: 0.78rem; color: var(--text-muted);">${u.email}</div>
+                    <div style="font-weight: 600; color: #f1f5f9; font-size: 0.9rem;">${escapeHtml(u.name)}</div>
+                    <div style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(u.email)}</div>
                   </div>
                 </div>
               </td>
@@ -173,7 +174,7 @@ async function loadAdminUsersData(container, isSuperAdmin) {
                     <button class="btn btn-secondary btn-sm edit-user-btn" data-user='${JSON.stringify(u).replace(/'/g, "&#39;")}' title="Edit Admin User">
                       <i data-lucide="edit-3" style="width: 13px; height: 13px;"></i> Edit
                     </button>
-                    <button class="btn btn-danger btn-sm delete-user-btn" data-id="${u.id}" data-name="${u.name}" title="Delete Account">
+                    <button class="btn btn-danger btn-sm delete-user-btn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" title="Delete Account">
                       <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i>
                     </button>
                   </div>
@@ -328,12 +329,12 @@ function openEditUserModal(user, onSuccess) {
     <form id="edit-user-form" style="display: flex; flex-direction: column; gap: 16px;">
       <div class="form-group">
         <label class="form-label" for="edit-user-name">Full Name *</label>
-        <input type="text" class="input-text" id="edit-user-name" value="${user.name}" required />
+        <input type="text" class="input-text" id="edit-user-name" value="${escapeHtml(user.name)}" required />
       </div>
 
       <div class="form-group">
         <label class="form-label">Email Address</label>
-        <input type="email" class="input-text" value="${user.email}" disabled style="opacity: 0.6; cursor: not-allowed;" />
+        <input type="email" class="input-text" value="${escapeHtml(user.email)}" disabled style="opacity: 0.6; cursor: not-allowed;" />
         <span style="font-size: 0.74rem; color: var(--text-muted); margin-top: 4px; display: block;">Email addresses are permanently bound.</span>
       </div>
 

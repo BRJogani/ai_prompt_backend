@@ -68,14 +68,14 @@ Elevate your AI art and prompt engineering skills today. Download PromptAI and s
   contentRating: 'Everyone (Rated 3+)',
   developerEmail: 'support@aipromptapp.com',
   privacyPolicyUrl: 'https://aipromptapp.com/privacy',
-  appIconUrl: '/admin/assets/playstore/app_icon_3.png',
-  featureGraphicUrl: '/admin/assets/playstore/feature-graphic.jpg',
+  appIconUrl: '/gs-admin/assets/playstore/app_icon_3.png',
+  featureGraphicUrl: '/gs-admin/assets/playstore/feature-graphic.jpg',
   screenshotsPhone: [
     {
       id: 'p1',
       title: '10,000+ Curated AI Prompts',
       subtitle: 'For Midjourney, DALL-E 3, SDXL & Flux',
-      imageUrl: '/admin/assets/playstore/screenshot-phone-1.jpg',
+      imageUrl: '/gs-admin/assets/playstore/screenshot-phone-1.jpg',
       type: 'phone'
     },
     {
@@ -574,7 +574,7 @@ export async function renderStoreListing(container) {
               </p>
             </div>
             <div style="display: flex; gap: 8px;">
-              <a href="${listingData.appIconUrl}" download="playstore_icon_512x512.jpg" class="btn btn-primary btn-sm" style="background: linear-gradient(135deg, #6366f1, #06b6d4); border: none;">
+              <a href="${listingData.appIconUrl}" download="playstore_icon_512x512.png" class="btn btn-primary btn-sm" style="background: linear-gradient(135deg, #6366f1, #06b6d4); border: none;">
                 <i data-lucide="download" style="width: 14px; height: 14px;"></i> Download 512px Icon
               </a>
               <button class="btn btn-secondary btn-sm" id="btn-copy-icon-url">
@@ -588,7 +588,7 @@ export async function renderStoreListing(container) {
               <!-- Icon Preview Frame -->
               <div style="display: flex; flex-direction: column; align-items: center; gap: 12px;">
                 <div id="icon-preview-box" class="icon-squircle" style="width: 180px; height: 180px; overflow: hidden; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 20px rgba(99, 102, 241, 0.4); border: 1px solid rgba(255, 255, 255, 0.15); transition: border-radius 0.25s ease;">
-                  <img src="${listingData.appIconUrl}" id="img-app-icon-preview" alt="Play Store App Icon" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/admin/assets/playstore/app_icon_3.png'" />
+                  <img src="${listingData.appIconUrl}" id="img-app-icon-preview" alt="Play Store App Icon" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/gs-admin/assets/playstore/app_icon_3.png'" />
                 </div>
                 <!-- Shape preview mask toggle -->
                 <div style="display: flex; gap: 6px; background: rgba(0,0,0,0.3); padding: 4px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.06);">
@@ -657,7 +657,7 @@ export async function renderStoreListing(container) {
             
             <!-- Graphic Preview -->
             <div style="width: 100%; max-width: 900px; aspect-ratio: 1024 / 500; border-radius: var(--radius-md); overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); position: relative;">
-              <img src="${listingData.featureGraphicUrl}" id="img-feature-graphic-preview" alt="Feature Graphic Banner" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/admin/assets/playstore/feature-graphic.jpg'" />
+              <img src="${listingData.featureGraphicUrl}" id="img-feature-graphic-preview" alt="Feature Graphic Banner" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/gs-admin/assets/playstore/feature-graphic.jpg'" />
               
               <div style="position: absolute; bottom: 12px; right: 12px; background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); padding: 4px 10px; border-radius: 6px; font-size: 0.75rem; color: #fff; font-weight: 600; border: 1px solid rgba(255,255,255,0.15);">
                 1024 × 500 px
@@ -1051,7 +1051,7 @@ export async function renderStoreListing(container) {
 
           <!-- Feature Graphic Banner -->
           <div style="width: 100%; aspect-ratio: 1024 / 420; max-height: 320px; overflow: hidden; position: relative;">
-            <img src="${listingData.featureGraphicUrl}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/admin/assets/playstore/feature-graphic.jpg'" />
+            <img src="${listingData.featureGraphicUrl}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/gs-admin/assets/playstore/feature-graphic.jpg'" />
             <div style="position: absolute; inset: 0; background: linear-gradient(to top, #131314 0%, transparent 60%);"></div>
           </div>
 
@@ -1060,7 +1060,7 @@ export async function renderStoreListing(container) {
             
             <!-- App Icon with Google Play Squircle -->
             <div style="width: 100px; height: 100px; border-radius: 22px; overflow: hidden; box-shadow: 0 8px 25px rgba(0,0,0,0.6); flex-shrink: 0; border: 1px solid rgba(255,255,255,0.15); background: #000;">
-              <img src="${listingData.appIconUrl}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/admin/assets/playstore/app_icon_3.png'" />
+              <img src="${listingData.appIconUrl}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/gs-admin/assets/playstore/app_icon_3.png'" />
             </div>
 
             <!-- Title & Metadata -->
@@ -1117,7 +1117,7 @@ export async function renderStoreListing(container) {
             <!-- Scrollable phone screenshots -->
             <div style="display: flex; gap: 14px; overflow-x: auto; padding-bottom: 10px;">
               <div style="width: 140px; height: 260px; border-radius: 14px; overflow: hidden; flex-shrink: 0; box-shadow: 0 4px 15px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.1);">
-                <img src="${listingData.screenshotsPhone[0]?.imageUrl || '/admin/assets/playstore/screenshot-phone-1.jpg'}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/admin/assets/playstore/screenshot-phone-1.jpg'" />
+                <img src="${listingData.screenshotsPhone[0]?.imageUrl || '/gs-admin/assets/playstore/screenshot-phone-1.jpg'}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='/gs-admin/assets/playstore/screenshot-phone-1.jpg'" />
               </div>
               <div style="width: 140px; height: 260px; border-radius: 14px; overflow: hidden; flex-shrink: 0; box-shadow: 0 4px 15px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.1); background: linear-gradient(135deg, #1e1b4b, #311042); padding: 10px; display: flex; flex-direction: column; justify-content: space-between;">
                 <div style="font-size: 0.65rem; color: #fff; font-weight: 700; text-align: center;">1-CLICK COPY & PROMPTS</div>

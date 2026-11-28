@@ -1,6 +1,6 @@
 import { ContentType, PromptStatus } from '@prisma/client';
 import { prisma } from '@config/database';
-import { promptRepository } from './prompt.repository';
+import { promptRepository, attachMultiCategories } from './prompt.repository';
 import { categoryRepository } from '@modules/categories/category.repository';
 import { aiToolRepository } from '@modules/ai-tools/ai-tool.repository';
 import { tagService } from '@modules/tags/tag.service';
@@ -24,6 +24,10 @@ interface PromptInput {
   isTrending?: boolean;
   isPremium?: boolean;
   videoEnabled?: boolean;
+  viewCount?: number;
+  favoriteCount?: number;
+  copyCount?: number;
+  shareCount?: number;
   tagSlugs?: string[];
 }
 
@@ -75,46 +79,45 @@ export const promptService = {
     if (!baseSlug) throw new ValidationError('A valid title or slug is required');
 
     const tags = input.tagSlugs?.length ? await tagService.resolveOrCreateTags(input.tagSlugs) : [];
+    const primaryCategoryId = catIds[0];
+    const slug = await ensureUniqueSlug(baseSlug);
 
-    const createdPrompts = [];
-    for (let i = 0; i < catIds.length; i++) {
-      const cId = catIds[i];
-      const slug = await ensureUniqueSlug(i === 0 ? baseSlug : `${baseSlug}-${cId.slice(-4)}`);
+    const prompt = await promptRepository.create({
+      title,
+      slug,
+      description: input.description,
+      promptText: input.promptText,
+      category: { connect: { id: primaryCategoryId } },
+      categoryIds: catIds,
+      ...(input.aiToolId ? { aiTool: { connect: { id: input.aiToolId } } } : {}),
+      contentType: input.contentType ?? 'IMAGE',
+      status: input.status ?? 'DRAFT',
+      publishedAt: input.status === 'PUBLISHED' ? new Date() : undefined,
+      sortOrder: input.sortOrder ?? 0,
+      isFeatured: input.isFeatured ?? false,
+      isTrending: input.isTrending ?? false,
+      isPremium: input.isPremium ?? false,
+      videoEnabled: input.videoEnabled ?? true,
+      viewCount: input.viewCount ?? 0,
+      favoriteCount: input.favoriteCount ?? 0,
+      copyCount: input.copyCount ?? 0,
+      shareCount: input.shareCount ?? 0,
+      ...(tags.length ? { tags: { create: tags.map((tag) => ({ tagId: tag.id })) } } : {}),
+    });
 
-      const prompt = await promptRepository.create({
-        title,
-        slug,
-        description: input.description,
-        promptText: input.promptText,
-        category: { connect: { id: cId } },
-        ...(input.aiToolId ? { aiTool: { connect: { id: input.aiToolId } } } : {}),
-        contentType: input.contentType ?? 'IMAGE',
-        status: input.status ?? 'DRAFT',
-        publishedAt: input.status === 'PUBLISHED' ? new Date() : undefined,
-        sortOrder: input.sortOrder ?? 0,
-        isFeatured: input.isFeatured ?? false,
-        isTrending: input.isTrending ?? false,
-        isPremium: input.isPremium ?? false,
-        videoEnabled: input.videoEnabled ?? true,
-        ...(tags.length ? { tags: { create: tags.map((tag) => ({ tagId: tag.id })) } } : {}),
-      });
+    await recordAuditLog({
+      adminId,
+      action: AUDIT_ACTIONS.CREATE_PROMPT,
+      entityType: 'Prompt',
+      entityId: prompt.id,
+      ipAddress,
+    });
 
-      await recordAuditLog({
-        adminId,
-        action: AUDIT_ACTIONS.CREATE_PROMPT,
-        entityType: 'Prompt',
-        entityId: prompt.id,
-        ipAddress,
-      });
-
-      createdPrompts.push(prompt);
-    }
-
-    const primaryPrompt = createdPrompts[0];
+    const [enriched] = await attachMultiCategories([prompt]);
     return {
-      ...primaryPrompt,
-      createdIds: createdPrompts.map((p) => p.id),
-      createdCount: createdPrompts.length,
+      ...enriched,
+      createdIds: [prompt.id],
+      createdCount: 1,
     };
   },
 
@@ -122,9 +125,20 @@ export const promptService = {
     const existing = await promptRepository.findById(id);
     if (!existing) throw new NotFoundError('Prompt not found');
 
-    const targetCategoryId = input.categoryId || (input.categoryIds && input.categoryIds[0]);
-    if (targetCategoryId) await assertCategoryExists(targetCategoryId);
+    const catIds = Array.from(
+      new Set(
+        [
+          ...(input.categoryIds || []),
+          ...(input.categoryId ? [input.categoryId] : []),
+        ].filter(Boolean),
+      ),
+    );
+    for (const cId of catIds) {
+      await assertCategoryExists(cId);
+    }
     if (input.aiToolId) await assertAiToolExists(input.aiToolId);
+
+    const primaryCategoryId = catIds.length > 0 ? catIds[0] : undefined;
 
     let slug = existing.slug;
     if (input.slug || input.title) {
@@ -145,7 +159,7 @@ export const promptService = {
     const updated = await promptRepository.update(id, {
       ...rest,
       slug,
-      ...(targetCategoryId ? { category: { connect: { id: targetCategoryId } } } : {}),
+      ...(primaryCategoryId ? { category: { connect: { id: primaryCategoryId } }, categoryIds: catIds } : {}),
       ...(aiToolId !== undefined
         ? aiToolId
           ? { aiTool: { connect: { id: aiToolId } } }
@@ -161,7 +175,8 @@ export const promptService = {
       ipAddress,
     });
 
-    return updated;
+    const [enriched] = await attachMultiCategories([updated]);
+    return enriched;
   },
 
   /**
@@ -183,6 +198,7 @@ export const promptService = {
       description: existing.description ?? undefined,
       promptText: existing.promptText,
       category: { connect: { id: existing.categoryId } },
+      categoryIds: existing.categoryIds?.length ? existing.categoryIds : [existing.categoryId],
       ...(existing.aiToolId ? { aiTool: { connect: { id: existing.aiToolId } } } : {}),
       contentType: existing.contentType,
       status: 'DRAFT',
@@ -344,6 +360,12 @@ export const promptService = {
     const prompt = await promptRepository.findById(id);
     if (!prompt) throw new NotFoundError('Prompt not found');
 
+    const [enriched] = await attachMultiCategories([prompt]);
+    const categoryMap = new Map<string, any>();
+    for (const c of enriched.categories) {
+      categoryMap.set(c.id, c);
+    }
+
     const matchingPrompts = await prisma.prompt.findMany({
       where: {
         promptText: prompt.promptText,
@@ -353,11 +375,6 @@ export const promptService = {
         category: true,
       },
     });
-
-    const categoryMap = new Map<string, any>();
-    if (prompt.category) {
-      categoryMap.set(prompt.category.id, prompt.category);
-    }
     for (const m of matchingPrompts) {
       if (m.category) {
         categoryMap.set(m.category.id, m.category);
@@ -365,7 +382,7 @@ export const promptService = {
     }
 
     return {
-      ...prompt,
+      ...enriched,
       categories: Array.from(categoryMap.values()),
     };
   },

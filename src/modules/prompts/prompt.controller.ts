@@ -62,10 +62,12 @@ export const promptController = {
   }),
 
   getTopPinned: catchAsync(async (_req: Request, res: Response) => {
-    const topPinnedIds = await appSettingService.getTopPinnedPromptIds();
+    const entries = await appSettingService.getTopPinnedEntries();
+    const topPinnedIds = entries.map((e) => e.promptId);
     let items: any[] = [];
     if (topPinnedIds.length) {
       const { prisma } = await import('@config/database');
+      const { attachMultiCategories } = await import('./prompt.repository');
       const found = await prisma.prompt.findMany({
         where: { id: { in: topPinnedIds } },
         include: {
@@ -73,19 +75,54 @@ export const promptController = {
           media: { orderBy: { sortOrder: 'asc' }, take: 1 },
         },
       });
-      const map = new Map(found.map((p) => [p.id, p]));
-      items = topPinnedIds.map((id: string) => map.get(id)).filter(Boolean);
+      const enriched = await attachMultiCategories(found);
+      const map = new Map(enriched.map((p) => [p.id, p]));
+      items = entries
+        .map((entry) => {
+          const prompt = map.get(entry.promptId);
+          if (!prompt) return null;
+          return {
+            ...prompt,
+            pinSchedule: {
+              startDate: entry.startDate,
+              endDate: entry.endDate,
+              startAt: entry.startAt,
+              endAt: entry.endAt,
+              scheduleStatus: entry.scheduleStatus,
+            },
+          };
+        })
+        .filter(Boolean);
     }
-    return sendSuccess(res, { items, pinnedIds: topPinnedIds }, 'Top pinned prompts');
+    return sendSuccess(res, { items, pinnedIds: topPinnedIds, entries }, 'Top pinned prompts');
   }),
 
   toggleTopPinned: catchAsync(async (req: Request, res: Response) => {
-    const promptId = req.body.promptId;
+    const { promptId, startDate, endDate, startAt, endAt } = req.body;
     if (!promptId || typeof promptId !== 'string') {
       return res.status(400).json({ success: false, message: 'promptId is required' });
     }
-    const result = await appSettingService.toggleTopPinnedPrompt(promptId, req.admin!.id, req.ip);
+    const result = await appSettingService.toggleTopPinnedPrompt(
+      promptId,
+      req.admin!.id,
+      req.ip,
+      { startDate, endDate, startAt, endAt },
+    );
     return sendSuccess(res, result, result.pinned ? 'Prompt pinned to top section' : 'Prompt unpinned from top section');
+  }),
+
+  updateTopPinnedSchedule: catchAsync(async (req: Request, res: Response) => {
+    const { promptId, startDate, endDate, startAt, endAt } = req.body;
+    if (!promptId || typeof promptId !== 'string') {
+      return res.status(400).json({ success: false, message: 'promptId is required' });
+    }
+    const result = await appSettingService.updateTopPinnedSchedule(
+      promptId,
+      { startDate, endDate, startAt, endAt },
+      req.admin!.id,
+      req.ip,
+    );
+    return sendSuccess(res, result, 'Pin schedule updated');
   }),
 
   reorderTopPinned: catchAsync(async (req: Request, res: Response) => {

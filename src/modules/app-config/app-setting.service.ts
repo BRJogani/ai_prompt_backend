@@ -1,7 +1,118 @@
 import { appSettingRepository } from './app-setting.repository';
-import { NotFoundError, ConflictError } from '@utils/ApiError';
+import { NotFoundError, ConflictError, ValidationError } from '@utils/ApiError';
 import { recordAuditLog } from '@services/audit.service';
 import { AUDIT_ACTIONS } from '@constants/adminActions';
+
+export interface TopPinnedEntry {
+  promptId: string;
+  startDate: string | null;
+  endDate: string | null;
+  startAt: string | null;
+  endAt: string | null;
+}
+
+export interface TopPinnedEntryWithStatus extends TopPinnedEntry {
+  scheduleStatus: 'ACTIVE' | 'SCHEDULED';
+}
+
+export interface TopPinnedScheduleInput {
+  startDate?: string | null;
+  endDate?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+}
+
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoTimestamp(value: string): boolean {
+  return !Number.isNaN(Date.parse(value));
+}
+
+function normalizeScheduleInput(input?: TopPinnedScheduleInput | null): Omit<TopPinnedEntry, 'promptId'> {
+  const rawStartDate = typeof input?.startDate === 'string' && input.startDate.trim() ? input.startDate.trim() : null;
+  const rawEndDate = typeof input?.endDate === 'string' && input.endDate.trim() ? input.endDate.trim() : null;
+
+  if (rawStartDate && !DATE_ONLY_REGEX.test(rawStartDate)) {
+    throw new ValidationError('startDate must be formatted as YYYY-MM-DD');
+  }
+  if (rawEndDate && !DATE_ONLY_REGEX.test(rawEndDate)) {
+    throw new ValidationError('endDate must be formatted as YYYY-MM-DD');
+  }
+  if (rawStartDate && rawEndDate && rawEndDate < rawStartDate) {
+    throw new ValidationError('End date must be on or after start date');
+  }
+
+  const startAt = rawStartDate
+    ? typeof input?.startAt === 'string' && isValidIsoTimestamp(input.startAt)
+      ? new Date(input.startAt).toISOString()
+      : `${rawStartDate}T00:00:00.000Z`
+    : null;
+
+  const endAt = rawEndDate
+    ? typeof input?.endAt === 'string' && isValidIsoTimestamp(input.endAt)
+      ? new Date(input.endAt).toISOString()
+      : `${rawEndDate}T23:59:59.999Z`
+    : null;
+
+  if (startAt && endAt && new Date(endAt).getTime() < new Date(startAt).getTime()) {
+    throw new ValidationError('End date must be on or after start date');
+  }
+
+  return { startDate: rawStartDate, endDate: rawEndDate, startAt, endAt };
+}
+
+function parseTopPinnedEntries(rawValue?: string | null): TopPinnedEntry[] {
+  if (!rawValue) return [];
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const entries: TopPinnedEntry[] = [];
+
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const id = item.trim();
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          entries.push({ promptId: id, startDate: null, endDate: null, startAt: null, endAt: null });
+        }
+      } else if (item && typeof item === 'object' && typeof item.promptId === 'string') {
+        const id = item.promptId.trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const startDate = typeof item.startDate === 'string' && DATE_ONLY_REGEX.test(item.startDate) ? item.startDate : null;
+        const endDate = typeof item.endDate === 'string' && DATE_ONLY_REGEX.test(item.endDate) ? item.endDate : null;
+        const startAt = startDate
+          ? typeof item.startAt === 'string' && isValidIsoTimestamp(item.startAt)
+            ? item.startAt
+            : `${startDate}T00:00:00.000Z`
+          : null;
+        const endAt = endDate
+          ? typeof item.endAt === 'string' && isValidIsoTimestamp(item.endAt)
+            ? item.endAt
+            : `${endDate}T23:59:59.999Z`
+          : null;
+        entries.push({ promptId: id, startDate, endDate, startAt, endAt });
+      }
+    }
+
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+function evaluateScheduleStatus(entry: TopPinnedEntry, nowMs: number): 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' {
+  const endMs = entry.endAt ? Date.parse(entry.endAt) : entry.endDate ? Date.parse(`${entry.endDate}T23:59:59.999Z`) : NaN;
+  if (!Number.isNaN(endMs) && nowMs > endMs) {
+    return 'EXPIRED';
+  }
+  const startMs = entry.startAt ? Date.parse(entry.startAt) : entry.startDate ? Date.parse(`${entry.startDate}T00:00:00.000Z`) : NaN;
+  if (!Number.isNaN(startMs) && nowMs < startMs) {
+    return 'SCHEDULED';
+  }
+  return 'ACTIVE';
+}
 
 function toBoolean(value: string): boolean {
   return value === 'true' || value === '1';
@@ -99,39 +210,146 @@ export const appSettingService = {
     return { enabled, interval, salt };
   },
 
-  /** Retrieves the ordered list of prompt IDs pinned to the top of the feed. */
-  async getTopPinnedPromptIds(): Promise<string[]> {
+  /** Retrieves non-expired top pinned entries (auto-pruning any expired schedules). */
+  async getTopPinnedEntries(): Promise<TopPinnedEntryWithStatus[]> {
     const setting = await appSettingRepository.findByKey('top_pinned_prompt_ids');
-    if (!setting || !setting.value) return [];
-    try {
-      const parsed = JSON.parse(setting.value);
-      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
-    } catch {
-      return [];
+    const parsed = parseTopPinnedEntries(setting?.value);
+    if (!parsed.length) return [];
+
+    const nowMs = Date.now();
+    const valid: TopPinnedEntryWithStatus[] = [];
+    const expiredIds: string[] = [];
+
+    for (const entry of parsed) {
+      const status = evaluateScheduleStatus(entry, nowMs);
+      if (status === 'EXPIRED') {
+        expiredIds.push(entry.promptId);
+      } else {
+        valid.push({ ...entry, scheduleStatus: status });
+      }
     }
+
+    if (expiredIds.length > 0 && typeof appSettingRepository.upsert === 'function') {
+      const cleanedToStore: TopPinnedEntry[] = valid.map(({ scheduleStatus: _status, ...rest }) => rest);
+      try {
+        await appSettingRepository.upsert('top_pinned_prompt_ids', {
+          value: JSON.stringify(cleanedToStore),
+          valueType: 'json',
+        });
+        const { clearDailyShuffleCache } = await import('@modules/prompts/daily-shuffle.service');
+        clearDailyShuffleCache();
+        await recordAuditLog({
+          adminId: null,
+          action: AUDIT_ACTIONS.UPDATE_APP_CONFIG,
+          entityType: 'AppSetting',
+          entityId: 'top_pinned_prompt_ids',
+          metadata: { autoUnpinnedIds: expiredIds, reason: 'SCHEDULE_EXPIRED' },
+        });
+      } catch {
+        // Best-effort cleanup; never fail read queries.
+      }
+    }
+
+    return valid;
   },
 
-  /** Saves an explicit ordered list of top pinned prompt IDs. */
+  /** Retrieves ordered prompt IDs currently active in the public top-pinned feed. */
+  async getTopPinnedPromptIds(): Promise<string[]> {
+    const entries = await this.getTopPinnedEntries();
+    return entries.filter((e) => e.scheduleStatus === 'ACTIVE').map((e) => e.promptId);
+  },
+
+  /** Saves an explicit ordered list of top pinned entries. */
+  async setTopPinnedEntries(entries: TopPinnedEntry[], adminId: string, ipAddress?: string): Promise<TopPinnedEntry[]> {
+    const seen = new Set<string>();
+    const cleaned: TopPinnedEntry[] = [];
+    for (const e of entries) {
+      if (!e || typeof e.promptId !== 'string') continue;
+      const id = e.promptId.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      cleaned.push({
+        promptId: id,
+        startDate: e.startDate ?? null,
+        endDate: e.endDate ?? null,
+        startAt: e.startAt ?? null,
+        endAt: e.endAt ?? null,
+      });
+    }
+    await this.update('top_pinned_prompt_ids', JSON.stringify(cleaned), adminId, ipAddress);
+    return cleaned;
+  },
+
+  /** Saves an explicit ordered list of top pinned prompt IDs while preserving schedules. */
   async setTopPinnedPromptIds(ids: string[], adminId: string, ipAddress?: string): Promise<string[]> {
+    const existingEntries = await this.getTopPinnedEntries();
+    const entryMap = new Map(existingEntries.map(({ scheduleStatus: _status, ...e }) => [e.promptId, e]));
     const cleanedIds = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
-    await this.update('top_pinned_prompt_ids', JSON.stringify(cleanedIds), adminId, ipAddress);
+    const reordered: TopPinnedEntry[] = cleanedIds.map((id) => (
+      entryMap.get(id) ?? { promptId: id, startDate: null, endDate: null, startAt: null, endAt: null }
+    ));
+    await this.setTopPinnedEntries(reordered, adminId, ipAddress);
     return cleanedIds;
   },
 
-  /** Toggles a prompt ID into or out of the top pinned list. */
-  async toggleTopPinnedPrompt(promptId: string, adminId: string, ipAddress?: string): Promise<{ pinned: boolean; pinnedIds: string[] }> {
-    const current = await this.getTopPinnedPromptIds();
-    let updated: string[];
+  /** Toggles a prompt ID into or out of the top pinned list (with optional date schedule). */
+  async toggleTopPinnedPrompt(
+    promptId: string,
+    adminId: string,
+    ipAddress?: string,
+    schedule?: TopPinnedScheduleInput,
+  ): Promise<{ pinned: boolean; pinnedIds: string[]; entries: TopPinnedEntryWithStatus[] }> {
+    const current = (await this.getTopPinnedEntries()).map(({ scheduleStatus: _status, ...e }) => e);
+    const exists = current.some((e) => e.promptId === promptId);
+    let updated: TopPinnedEntry[];
     let pinned: boolean;
-    if (current.includes(promptId)) {
-      updated = current.filter((id) => id !== promptId);
+
+    if (exists) {
+      updated = current.filter((e) => e.promptId !== promptId);
       pinned = false;
     } else {
-      updated = [promptId, ...current];
+      const normalized = normalizeScheduleInput(schedule);
+      if (evaluateScheduleStatus({ promptId, ...normalized }, Date.now()) === 'EXPIRED') {
+        throw new ValidationError('End date has already passed');
+      }
+      updated = [{ promptId, ...normalized }, ...current];
       pinned = true;
     }
-    await this.setTopPinnedPromptIds(updated, adminId, ipAddress);
-    return { pinned, pinnedIds: updated };
+
+    await this.setTopPinnedEntries(updated, adminId, ipAddress);
+    const refreshed = await this.getTopPinnedEntries();
+    return { pinned, pinnedIds: refreshed.map((e) => e.promptId), entries: refreshed };
+  },
+
+  /** Updates the Start/End date schedule of an already-pinned prompt without changing its position. */
+  async updateTopPinnedSchedule(
+    promptId: string,
+    schedule: TopPinnedScheduleInput,
+    adminId: string,
+    ipAddress?: string,
+  ): Promise<{ entry: TopPinnedEntryWithStatus; entries: TopPinnedEntryWithStatus[] }> {
+    const current = (await this.getTopPinnedEntries()).map(({ scheduleStatus: _status, ...e }) => e);
+    const idx = current.findIndex((e) => e.promptId === promptId);
+    if (idx === -1) {
+      throw new NotFoundError('Prompt is not currently in Top Pinned Showcase');
+    }
+
+    const normalized = normalizeScheduleInput(schedule);
+    if (evaluateScheduleStatus({ promptId, ...normalized }, Date.now()) === 'EXPIRED') {
+      throw new ValidationError('End date has already passed');
+    }
+
+    const next = [...current];
+    next[idx] = { promptId, ...normalized };
+    await this.setTopPinnedEntries(next, adminId, ipAddress);
+
+    const refreshed = await this.getTopPinnedEntries();
+    const updatedEntry = refreshed.find((e) => e.promptId === promptId) ?? {
+      promptId,
+      ...normalized,
+      scheduleStatus: 'ACTIVE',
+    };
+    return { entry: updatedEntry, entries: refreshed };
   },
 
   /** Cheap single-flag reader — used by the video-visibility gate, which only needs one key. */

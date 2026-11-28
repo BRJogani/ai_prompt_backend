@@ -258,8 +258,9 @@ model Prompt {
   description String?
   promptText  String       @map("prompt_text")
 
-  categoryId String   @map("category_id") @db.ObjectId
-  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId  String   @map("category_id") @db.ObjectId
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryIds String[] @default([]) @map("category_ids") @db.ObjectId
 
   aiToolId String? @map("ai_tool_id") @db.ObjectId
   aiTool   AiTool? @relation(fields: [aiToolId], references: [id], onDelete: SetNull)

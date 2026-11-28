@@ -182,7 +182,7 @@ export const adConfigService = {
         frequencyType: row?.frequencyType ?? (adType === 'INTERSTITIAL' || adType === 'NATIVE' ? 'EVERY_N_ACTIONS' : 'MANUAL'),
         frequencyValue: (row?.frequencyValue !== undefined && row.frequencyValue > 0) ? row.frequencyValue : (adType === 'INTERSTITIAL' ? 3 : adType === 'NATIVE' ? 6 : 0),
         startAfterClicks: row?.startAfterClicks ?? 0,
-        cooldownSeconds: row?.cooldownSeconds ?? 0,
+        cooldownSeconds: (row?.cooldownSeconds !== undefined && row.cooldownSeconds > 0) ? row.cooldownSeconds : (adType === 'APP_OPEN' ? 60 : adType === 'INTERSTITIAL' ? 30 : 0),
         maxPerSession: row?.maxPerSession ?? 0,
         showOnHome: row?.showOnHome ?? true,
         showOnPromptDetail: row?.showOnPromptDetail ?? true,

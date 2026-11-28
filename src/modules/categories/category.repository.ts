@@ -25,8 +25,10 @@ export const categoryRepository = {
   countPromptsInCategory(id: string) {
     return prisma.prompt.count({
       where: {
-        categoryId: id,
-        OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }],
+        AND: [
+          { OR: [{ categoryId: id }, { categoryIds: { has: id } }] },
+          { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] },
+        ],
       },
     });
   },

@@ -1,86 +1,140 @@
 import { prisma } from '@config/database';
 import { AnalyticsEventType } from '@prisma/client';
 import { DashboardRange } from '@validators/dashboard.validator';
+import { attachMultiCategories } from '@modules/prompts/prompt.repository';
+import { appSettingService } from '@modules/app-config/app-setting.service';
+
+const MS_PER_MIN = 60_000;
+
+function shiftToClientTz(date: Date, tzOffsetMinutes = 0): Date {
+  return new Date(date.getTime() + tzOffsetMinutes * MS_PER_MIN);
+}
+
+function fromClientTzDateParts(year: number, monthIdx: number, day: number, endOfDay: boolean, tzOffsetMinutes = 0): Date {
+  const utcMs = Date.UTC(year, monthIdx, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+  return new Date(utcMs - tzOffsetMinutes * MS_PER_MIN);
+}
+
+function getClientDayKey(date: Date, tzOffsetMinutes = 0): string {
+  return shiftToClientTz(date, tzOffsetMinutes).toISOString().slice(0, 10);
+}
+
+function getClientHourKey(date: Date, tzOffsetMinutes = 0): string {
+  const h = shiftToClientTz(date, tzOffsetMinutes).getUTCHours();
+  return `${h.toString().padStart(2, '0')}:00`;
+}
+
+function parseDateOnlyString(raw: string): [number, number, number] | null {
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+}
 
 export function resolveRange(
   range: DashboardRange = 'today',
   from?: string,
   to?: string,
+  tzOffsetMinutes = 0,
 ): { start: Date; end: Date; isAllTime: boolean } {
   const now = new Date();
-  const end = new Date(now);
-  const start = new Date(now);
+  const shiftedNow = shiftToClientTz(now, tzOffsetMinutes);
+  const y = shiftedNow.getUTCFullYear();
+  const m = shiftedNow.getUTCMonth();
+  const d = shiftedNow.getUTCDate();
 
   if ((range === 'custom' || (!range && from && to)) && from && to) {
+    const startParts = parseDateOnlyString(from);
+    const endParts = parseDateOnlyString(to);
+    if (startParts && endParts) {
+      return {
+        start: fromClientTzDateParts(startParts[0], startParts[1], startParts[2], false, tzOffsetMinutes),
+        end: fromClientTzDateParts(endParts[0], endParts[1], endParts[2], true, tzOffsetMinutes),
+        isAllTime: false,
+      };
+    }
     const customStart = new Date(from);
-    if (!isNaN(customStart.getTime())) {
+    const customEnd = new Date(to);
+    if (!isNaN(customStart.getTime()) && !isNaN(customEnd.getTime())) {
       customStart.setHours(0, 0, 0, 0);
-      const customEnd = new Date(to);
-      if (!isNaN(customEnd.getTime())) {
-        customEnd.setHours(23, 59, 59, 999);
-        return { start: customStart, end: customEnd, isAllTime: false };
-      }
+      customEnd.setHours(23, 59, 59, 999);
+      return { start: customStart, end: customEnd, isAllTime: false };
     }
   }
 
   switch (range) {
     case 'today':
-      start.setHours(0, 0, 0, 0);
-      break;
-    case 'yesterday':
-      start.setDate(start.getDate() - 1);
-      start.setHours(0, 0, 0, 0);
-      end.setDate(end.getDate() - 1);
-      end.setHours(23, 59, 59, 999);
-      break;
-    case '7d':
-      start.setDate(start.getDate() - 7);
-      start.setHours(0, 0, 0, 0);
-      break;
-    case '30d':
-      start.setDate(start.getDate() - 30);
-      start.setHours(0, 0, 0, 0);
-      break;
+      return {
+        start: fromClientTzDateParts(y, m, d, false, tzOffsetMinutes),
+        end: now,
+        isAllTime: false,
+      };
+    case 'yesterday': {
+      const prev = new Date(Date.UTC(y, m, d - 1));
+      return {
+        start: fromClientTzDateParts(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), false, tzOffsetMinutes),
+        end: fromClientTzDateParts(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), true, tzOffsetMinutes),
+        isAllTime: false,
+      };
+    }
+    case '7d': {
+      const prev = new Date(Date.UTC(y, m, d - 6));
+      return {
+        start: fromClientTzDateParts(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), false, tzOffsetMinutes),
+        end: now,
+        isAllTime: false,
+      };
+    }
+    case '30d': {
+      const prev = new Date(Date.UTC(y, m, d - 29));
+      return {
+        start: fromClientTzDateParts(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), false, tzOffsetMinutes),
+        end: now,
+        isAllTime: false,
+      };
+    }
     case 'this_month':
-      start.setDate(1);
-      start.setHours(0, 0, 0, 0);
-      break;
-    case 'last_month':
-      start.setMonth(start.getMonth() - 1);
-      start.setDate(1);
-      start.setHours(0, 0, 0, 0);
-      end.setDate(0);
-      end.setHours(23, 59, 59, 999);
-      break;
+      return {
+        start: fromClientTzDateParts(y, m, 1, false, tzOffsetMinutes),
+        end: now,
+        isAllTime: false,
+      };
+    case 'last_month': {
+      const firstPrev = new Date(Date.UTC(y, m - 1, 1));
+      const lastPrev = new Date(Date.UTC(y, m, 0));
+      return {
+        start: fromClientTzDateParts(firstPrev.getUTCFullYear(), firstPrev.getUTCMonth(), firstPrev.getUTCDate(), false, tzOffsetMinutes),
+        end: fromClientTzDateParts(lastPrev.getUTCFullYear(), lastPrev.getUTCMonth(), lastPrev.getUTCDate(), true, tzOffsetMinutes),
+        isAllTime: false,
+      };
+    }
     case 'all_time':
-      return { start: new Date(0), end, isAllTime: true };
+      return { start: new Date(0), end: now, isAllTime: true };
     default:
-      start.setHours(0, 0, 0, 0);
-      break;
+      return {
+        start: fromClientTzDateParts(y, m, d, false, tzOffsetMinutes),
+        end: now,
+        isAllTime: false,
+      };
   }
-
-  return { start, end, isAllTime: false };
 }
 
 export const dashboardService = {
-  async getOverview(range: DashboardRange = 'today', from?: string, to?: string) {
+  async getOverview(range: DashboardRange = 'today', from?: string, to?: string, tzOffset = 0) {
     const notDeletedFilter = { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] };
-    const { start, end, isAllTime } = resolveRange(range, from, to);
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
     const eventDateFilter = isAllTime ? {} : { createdAt: { gte: start, lte: end } };
 
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const shiftedNow = shiftToClientTz(new Date(), tzOffset);
+    const ty = shiftedNow.getUTCFullYear();
+    const tm = shiftedNow.getUTCMonth();
+    const td = shiftedNow.getUTCDate();
+    const todayStart = fromClientTzDateParts(ty, tm, td, false, tzOffset);
+    const yPrev = new Date(Date.UTC(ty, tm, td - 1));
+    const yesterdayStart = fromClientTzDateParts(yPrev.getUTCFullYear(), yPrev.getUTCMonth(), yPrev.getUTCDate(), false, tzOffset);
+    const yesterdayEnd = fromClientTzDateParts(yPrev.getUTCFullYear(), yPrev.getUTCMonth(), yPrev.getUTCDate(), true, tzOffset);
 
-    const yesterdayStart = new Date(todayStart);
-    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-    const yesterdayEnd = new Date(todayStart);
-    yesterdayEnd.setMilliseconds(-1);
-
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000);
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000);
 
     const [
       totalUsers,
@@ -88,6 +142,8 @@ export const dashboardService = {
       activeYesterday,
       active7d,
       active30d,
+      premiumUsers,
+      platformGroups,
       totalPrompts,
       publishedPrompts,
       createdInPeriod,
@@ -101,12 +157,17 @@ export const dashboardService = {
       distinctPeriodUsers,
       distinctPeriodViewers,
       distinctPeriodCopiers,
+      pinnedEntries,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.user.count({ where: { lastActiveAt: { gte: todayStart } } }),
       prisma.user.count({ where: { lastActiveAt: { gte: yesterdayStart, lte: yesterdayEnd } } }),
       prisma.user.count({ where: { lastActiveAt: { gte: sevenDaysAgo } } }),
       prisma.user.count({ where: { lastActiveAt: { gte: thirtyDaysAgo } } }),
+      typeof prisma.user?.count === 'function' ? prisma.user.count({ where: { isPremium: true } }).catch(() => 0) : Promise.resolve(0),
+      typeof prisma.user?.groupBy === 'function'
+        ? prisma.user.groupBy({ by: ['platform'], _count: true }).catch(() => [])
+        : Promise.resolve([]),
       prisma.prompt.count({ where: notDeletedFilter }),
       prisma.prompt.count({ where: { AND: [notDeletedFilter, { status: 'PUBLISHED' }] } }),
       isAllTime
@@ -148,7 +209,20 @@ export const dashboardService = {
         distinct: ['userId'],
         select: { userId: true },
       }),
+      appSettingService.getTopPinnedEntries().catch(() => []),
     ]);
+
+    const platformBreakdown = { ANDROID: 0, IOS: 0, OTHER: 0 };
+    for (const row of platformGroups as Array<{ platform: keyof typeof platformBreakdown; _count: number }>) {
+      if (row.platform in platformBreakdown) {
+        platformBreakdown[row.platform] = row._count;
+      }
+    }
+
+    const todayStr = getClientDayKey(new Date(), tzOffset);
+    const activePinnedCount = pinnedEntries.filter((e) => e.scheduleStatus === 'ACTIVE').length;
+    const scheduledPinnedCount = pinnedEntries.filter((e) => e.scheduleStatus === 'SCHEDULED').length;
+    const expiringTodayCount = pinnedEntries.filter((e) => e.endDate === todayStr).length;
 
     const videoCount = contentTypeCounts.find((c) => c.contentType === 'VIDEO')?._count ?? 0;
     const imageCount = contentTypeCounts.find((c) => c.contentType === 'IMAGE')?._count ?? 0;
@@ -216,6 +290,8 @@ export const dashboardService = {
         activeYesterday,
         active7d,
         active30d,
+        premiumUsers,
+        platformBreakdown,
         dauTrendPercent,
       },
       content: {
@@ -226,6 +302,11 @@ export const dashboardService = {
         totalCategories,
         totalImages: imageCount + bothCount,
         totalVideos: videoCount + bothCount,
+      },
+      showcase: {
+        activePinnedCount,
+        scheduledPinnedCount,
+        expiringTodayCount,
       },
       engagement: {
         totalViews,
@@ -260,13 +341,14 @@ export const dashboardService = {
     range: DashboardRange = 'today',
     from?: string,
     to?: string,
+    tzOffset = 0,
   ) {
     const notDeletedFilter = { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] };
-    const { start, end, isAllTime } = resolveRange(range, from, to);
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
     const eventDateFilter = isAllTime ? {} : { createdAt: { gte: start, lte: end } };
 
     // If filtering by a period other than all-time, aggregate events in that period
-    let periodPromptScores: Map<string, { views: number; copies: number; favorites: number; shares: number; uniqueViewers: Set<string>; uniqueCopiers: Set<string> }> = new Map();
+    const periodPromptScores: Map<string, { views: number; copies: number; favorites: number; shares: number; uniqueViewers: Set<string>; uniqueCopiers: Set<string> }> = new Map();
 
     if (!isAllTime) {
       const periodEvents = await prisma.analyticsEvent.findMany({
@@ -328,32 +410,35 @@ export const dashboardService = {
       targetPromptIds = entries.map(([id]) => id).slice(0, limit);
     }
 
+    const promptSelect = {
+      id: true,
+      title: true,
+      slug: true,
+      promptText: true,
+      categoryId: true,
+      categoryIds: true,
+      category: { select: { id: true, name: true, slug: true } },
+      media: {
+        select: { id: true, mediaType: true, secureUrl: true, thumbnailUrl: true },
+        orderBy: { sortOrder: 'asc' as const },
+        take: 1,
+      },
+      viewCount: true,
+      copyCount: true,
+      favoriteCount: true,
+      shareCount: true,
+      trendingScore: true,
+      publishedAt: true,
+      createdAt: true,
+    };
+
     let prompts: any[] = [];
     if (targetPromptIds.length > 0) {
       prompts = await prisma.prompt.findMany({
         where: { id: { in: targetPromptIds }, AND: [notDeletedFilter, { status: 'PUBLISHED' }] },
-        select: {
-          id: true,
-          title: true,
-          slug: true,
-          categoryId: true,
-          category: { select: { id: true, name: true, slug: true } },
-          media: {
-            select: { id: true, mediaType: true, secureUrl: true, thumbnailUrl: true },
-            orderBy: { sortOrder: 'asc' },
-            take: 1,
-          },
-          viewCount: true,
-          copyCount: true,
-          favoriteCount: true,
-          shareCount: true,
-          trendingScore: true,
-          publishedAt: true,
-          createdAt: true,
-        },
+        select: promptSelect,
       });
 
-      // Maintain period sort order
       const promptMap = new Map(prompts.map((p) => [p.id, p]));
       prompts = targetPromptIds.map((id) => promptMap.get(id)).filter(Boolean);
     }
@@ -371,34 +456,17 @@ export const dashboardService = {
         },
         orderBy: { [metric]: 'desc' },
         take: limit - prompts.length,
-        select: {
-          id: true,
-          title: true,
-          slug: true,
-          categoryId: true,
-          category: { select: { id: true, name: true, slug: true } },
-          media: {
-            select: { id: true, mediaType: true, secureUrl: true, thumbnailUrl: true },
-            orderBy: { sortOrder: 'asc' },
-            take: 1,
-          },
-          viewCount: true,
-          copyCount: true,
-          favoriteCount: true,
-          shareCount: true,
-          trendingScore: true,
-          publishedAt: true,
-          createdAt: true,
-        },
+        select: promptSelect,
       });
       prompts = [...prompts, ...backfill];
     }
 
     if (prompts.length === 0) return [];
+    const enrichedPrompts = await attachMultiCategories(prompts);
 
     // Compute unique viewers and copiers for all-time mode if needed
     if (isAllTime) {
-      const promptIds = prompts.map((p) => p.id);
+      const promptIds = enrichedPrompts.map((p) => p.id);
       const events = await prisma.analyticsEvent.findMany({
         where: {
           promptId: { in: promptIds },
@@ -426,7 +494,7 @@ export const dashboardService = {
         }
       }
 
-      return prompts.map((p) => {
+      return enrichedPrompts.map((p) => {
         const uniqueViewers = viewersMap.get(p.id)?.size ?? p.viewCount;
         const uniqueCopiers = copiersMap.get(p.id)?.size ?? p.copyCount;
         const copyConversionRate =
@@ -440,6 +508,9 @@ export const dashboardService = {
           ...p,
           periodViews: p.viewCount,
           periodCopies: p.copyCount,
+          periodFavorites: p.favoriteCount,
+          periodShares: p.shareCount,
+          periodScore: Math.round((p.trendingScore ?? 0) * 10) / 10,
           uniqueViewers,
           uniqueCopiers,
           copyConversionRate,
@@ -447,10 +518,13 @@ export const dashboardService = {
       });
     }
 
-    return prompts.map((p) => {
+    return enrichedPrompts.map((p) => {
       const periodScore = periodPromptScores.get(p.id);
       const pViews = periodScore?.views ?? 0;
       const pCopies = periodScore?.copies ?? 0;
+      const pFavorites = periodScore?.favorites ?? 0;
+      const pShares = periodScore?.shares ?? 0;
+      const pScore = pViews + pFavorites * 3 + pCopies * 2 + pShares * 5;
       const uniqueViewers = periodScore?.uniqueViewers.size ?? 0;
       const uniqueCopiers = periodScore?.uniqueCopiers.size ?? 0;
       const copyConversionRate =
@@ -464,6 +538,9 @@ export const dashboardService = {
         ...p,
         periodViews: pViews,
         periodCopies: pCopies,
+        periodFavorites: pFavorites,
+        periodShares: pShares,
+        periodScore: pScore,
         uniqueViewers,
         uniqueCopiers,
         copyConversionRate,
@@ -471,12 +548,12 @@ export const dashboardService = {
     });
   },
 
-  async getTopCategories(limit = 10, range: DashboardRange = 'today', from?: string, to?: string) {
+  async getTopCategories(limit = 10, range: DashboardRange = 'today', from?: string, to?: string, tzOffset = 0) {
     const notDeletedFilter = { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] };
-    const { start, end, isAllTime } = resolveRange(range, from, to);
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
     const eventDateFilter = isAllTime ? {} : { createdAt: { gte: start, lte: end } };
 
-    const [allCategories, promptGroups, categoryViewEvents, periodPromptViewEvents] = await Promise.all([
+    const [allCategories, publishedPrompts, categoryViewEvents, periodPromptViewEvents] = await Promise.all([
       prisma.category.findMany({
         select: {
           id: true,
@@ -489,11 +566,11 @@ export const dashboardService = {
           sortOrder: true,
         },
       }),
-      prisma.prompt.groupBy({
-        by: ['categoryId'],
+      prisma.prompt.findMany({
         where: { AND: [notDeletedFilter, { status: 'PUBLISHED' }] },
-        _count: true,
-        _sum: {
+        select: {
+          categoryId: true,
+          categoryIds: true,
           viewCount: true,
           copyCount: true,
           favoriteCount: true,
@@ -505,12 +582,24 @@ export const dashboardService = {
         select: { categoryId: true, userId: true },
       }),
       prisma.analyticsEvent.findMany({
-        where: { eventType: 'PROMPT_VIEW', categoryId: { not: null }, ...eventDateFilter },
-        select: { categoryId: true },
+        where: { eventType: { in: ['PROMPT_VIEW', 'PROMPT_COPY'] }, categoryId: { not: null }, ...eventDateFilter },
+        select: { categoryId: true, eventType: true },
       }),
     ]);
 
-    const promptMap = new Map(promptGroups.map((g) => [g.categoryId, g]));
+    const promptStatsByCat = new Map<string, { count: number; views: number; copies: number; favorites: number; shares: number }>();
+    for (const p of publishedPrompts) {
+      const catIds = Array.from(new Set([p.categoryId, ...(p.categoryIds || [])].filter(Boolean)));
+      for (const cid of catIds) {
+        const prev = promptStatsByCat.get(cid) ?? { count: 0, views: 0, copies: 0, favorites: 0, shares: 0 };
+        prev.count += 1;
+        prev.views += p.viewCount ?? 0;
+        prev.copies += p.copyCount ?? 0;
+        prev.favorites += p.favoriteCount ?? 0;
+        prev.shares += p.shareCount ?? 0;
+        promptStatsByCat.set(cid, prev);
+      }
+    }
 
     const explorationCounts = new Map<string, number>();
     const uniqueExplorers = new Map<string, Set<string>>();
@@ -525,21 +614,27 @@ export const dashboardService = {
     }
 
     const periodPromptViewsMap = new Map<string, number>();
+    const periodPromptCopiesMap = new Map<string, number>();
     for (const ev of periodPromptViewEvents) {
       const cid = ev.categoryId;
       if (!cid) continue;
-      periodPromptViewsMap.set(cid, (periodPromptViewsMap.get(cid) ?? 0) + 1);
+      if (ev.eventType === 'PROMPT_VIEW') {
+        periodPromptViewsMap.set(cid, (periodPromptViewsMap.get(cid) ?? 0) + 1);
+      } else if (ev.eventType === 'PROMPT_COPY') {
+        periodPromptCopiesMap.set(cid, (periodPromptCopiesMap.get(cid) ?? 0) + 1);
+      }
     }
 
     const result = allCategories.map((c) => {
-      const pStats = promptMap.get(c.id);
-      const totalViews = isAllTime ? (pStats?._sum.viewCount ?? 0) : (periodPromptViewsMap.get(c.id) ?? 0);
-      const totalCopies = pStats?._sum.copyCount ?? 0;
-      const totalFavorites = pStats?._sum.favoriteCount ?? 0;
-      const totalShares = pStats?._sum.shareCount ?? 0;
-      const promptCount = pStats?._count ?? 0;
+      const pStats = promptStatsByCat.get(c.id);
+      const totalViews = isAllTime ? (pStats?.views ?? 0) : (periodPromptViewsMap.get(c.id) ?? 0);
+      const totalCopies = isAllTime ? (pStats?.copies ?? 0) : (periodPromptCopiesMap.get(c.id) ?? pStats?.copies ?? 0);
+      const totalFavorites = pStats?.favorites ?? 0;
+      const totalShares = pStats?.shares ?? 0;
+      const promptCount = pStats?.count ?? 0;
       const explorationCount = explorationCounts.get(c.id) ?? 0;
       const explorers = uniqueExplorers.get(c.id)?.size ?? 0;
+      const copyRate = totalViews > 0 ? `${Math.min(100, Math.round((totalCopies / totalViews) * 100))}%` : '0%';
 
       return {
         category: c,
@@ -550,6 +645,7 @@ export const dashboardService = {
         totalShares,
         explorationCount,
         uniqueExplorers: explorers,
+        copyRate,
       };
     });
 
@@ -563,18 +659,22 @@ export const dashboardService = {
     return result.slice(0, limit);
   },
 
-  async getEngagementAnalytics(range: DashboardRange = 'today', from?: string, to?: string) {
-    const [categoriesResult, topPromptsResult, overview] = await Promise.all([
-      this.getTopCategories(100, range, from, to),
-      this.getTopPrompts('viewCount', 50, range, from, to),
-      this.getOverview(range, from, to),
+  async getEngagementAnalytics(range: DashboardRange = 'today', from?: string, to?: string, tzOffset = 0) {
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
+    const [categoriesResult, topPromptsResult] = await Promise.all([
+      this.getTopCategories(100, range, from, to, tzOffset),
+      this.getTopPrompts('viewCount', 50, range, from, to, tzOffset),
     ]);
 
     return {
-      dauMetrics: overview.users,
       categoryExplorations: categoriesResult,
       promptEngagement: topPromptsResult,
-      filterInfo: overview.filterInfo,
+      filterInfo: {
+        range,
+        start: start.toISOString(),
+        end: end.toISOString(),
+        isAllTime,
+      },
     };
   },
 
@@ -583,8 +683,9 @@ export const dashboardService = {
     range: DashboardRange = 'today',
     from?: string,
     to?: string,
+    tzOffset = 0,
   ) {
-    const { start, end, isAllTime } = resolveRange(range, from, to);
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
     const eventDateFilter = isAllTime ? {} : { createdAt: { gte: start, lte: end } };
 
     const events = await prisma.analyticsEvent.findMany({
@@ -595,51 +696,43 @@ export const dashboardService = {
       select: { createdAt: true },
     });
 
-    // For single-day ranges (today/yesterday), bucket by hour (00:00 - 23:00)
     if (range === 'today' || range === 'yesterday') {
       const buckets = new Map<string, number>();
       for (let h = 0; h < 24; h++) {
-        const hourStr = `${h.toString().padStart(2, '0')}:00`;
-        buckets.set(hourStr, 0);
+        buckets.set(`${h.toString().padStart(2, '0')}:00`, 0);
       }
       for (const event of events) {
-        const hour = `${event.createdAt.getHours().toString().padStart(2, '0')}:00`;
+        const hour = getClientHourKey(event.createdAt, tzOffset);
         buckets.set(hour, (buckets.get(hour) ?? 0) + 1);
       }
       return [...buckets.entries()].map(([date, count]) => ({ date, count }));
     }
 
-    // For 7 days, pre-populate all 7 days
     if (range === '7d') {
       const buckets = new Map<string, number>();
+      const now = new Date();
       for (let d = 6; d >= 0; d--) {
-        const dayDate = new Date();
-        dayDate.setDate(dayDate.getDate() - d);
-        const dayStr = dayDate.toISOString().slice(0, 10);
-        buckets.set(dayStr, 0);
+        const dayDate = new Date(now.getTime() - d * 86_400_000);
+        buckets.set(getClientDayKey(dayDate, tzOffset), 0);
       }
       for (const event of events) {
-        const day = event.createdAt.toISOString().slice(0, 10);
-        if (buckets.has(day)) {
-          buckets.set(day, buckets.get(day)! + 1);
-        } else {
-          buckets.set(day, (buckets.get(day) ?? 0) + 1);
-        }
+        const day = getClientDayKey(event.createdAt, tzOffset);
+        buckets.set(day, (buckets.get(day) ?? 0) + 1);
       }
       return [...buckets.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, count]) => ({ date, count }));
     }
 
     const buckets = new Map<string, number>();
     for (const event of events) {
-      const day = event.createdAt.toISOString().slice(0, 10);
+      const day = getClientDayKey(event.createdAt, tzOffset);
       buckets.set(day, (buckets.get(day) ?? 0) + 1);
     }
 
     return [...buckets.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, count]) => ({ date, count }));
   },
 
-  async getDauTimeseries(range: DashboardRange = 'today', from?: string, to?: string) {
-    const { start, end, isAllTime } = resolveRange(range, from, to);
+  async getDauTimeseries(range: DashboardRange = 'today', from?: string, to?: string, tzOffset = 0) {
+    const { start, end, isAllTime } = resolveRange(range, from, to, tzOffset);
     const eventDateFilter = isAllTime ? {} : { createdAt: { gte: start, lte: end } };
 
     const events = await prisma.analyticsEvent.findMany({
@@ -647,7 +740,6 @@ export const dashboardService = {
       select: { createdAt: true, userId: true },
     });
 
-    // Hourly DAU for today or yesterday
     if (range === 'today' || range === 'yesterday') {
       const hourlyUsers = new Map<string, Set<string>>();
       for (let h = 0; h < 24; h++) {
@@ -655,25 +747,23 @@ export const dashboardService = {
       }
       for (const ev of events) {
         if (!ev.userId) continue;
-        const hour = `${ev.createdAt.getHours().toString().padStart(2, '0')}:00`;
+        const hour = getClientHourKey(ev.createdAt, tzOffset);
         if (!hourlyUsers.has(hour)) hourlyUsers.set(hour, new Set());
         hourlyUsers.get(hour)!.add(ev.userId);
       }
       return [...hourlyUsers.entries()].map(([date, set]) => ({ date, count: set.size }));
     }
 
-    // For 7 days, pre-populate all 7 days
     if (range === '7d') {
       const dailyUsers = new Map<string, Set<string>>();
+      const now = new Date();
       for (let d = 6; d >= 0; d--) {
-        const dayDate = new Date();
-        dayDate.setDate(dayDate.getDate() - d);
-        const dayStr = dayDate.toISOString().slice(0, 10);
-        dailyUsers.set(dayStr, new Set());
+        const dayDate = new Date(now.getTime() - d * 86_400_000);
+        dailyUsers.set(getClientDayKey(dayDate, tzOffset), new Set());
       }
       for (const ev of events) {
         if (!ev.userId) continue;
-        const day = ev.createdAt.toISOString().slice(0, 10);
+        const day = getClientDayKey(ev.createdAt, tzOffset);
         if (!dailyUsers.has(day)) dailyUsers.set(day, new Set());
         dailyUsers.get(day)!.add(ev.userId);
       }
@@ -685,7 +775,7 @@ export const dashboardService = {
     const dailyUsers = new Map<string, Set<string>>();
     for (const ev of events) {
       if (!ev.userId) continue;
-      const day = ev.createdAt.toISOString().slice(0, 10);
+      const day = getClientDayKey(ev.createdAt, tzOffset);
       if (!dailyUsers.has(day)) dailyUsers.set(day, new Set());
       dailyUsers.get(day)!.add(ev.userId);
     }

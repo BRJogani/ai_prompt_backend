@@ -11,6 +11,41 @@ const adminInclude = {
   tags: { include: { tag: true } },
 };
 
+/** Resolves and attaches multi-category objects while preserving single `category` compatibility. */
+export async function attachMultiCategories<
+  T extends { categoryId?: string; categoryIds?: string[]; category?: any },
+>(prompts: T[]): Promise<Array<T & { categoryIds: string[]; categories: any[] }>> {
+  const extraIds = new Set<string>();
+  for (const p of prompts) {
+    for (const cid of p.categoryIds || []) {
+      if (cid && cid !== p.categoryId) extraIds.add(cid);
+    }
+  }
+
+  const catMap = new Map<string, any>();
+  if (extraIds.size > 0 && typeof prisma.category?.findMany === 'function') {
+    const rows = await prisma.category.findMany({ where: { id: { in: Array.from(extraIds) } } });
+    for (const c of rows) catMap.set(c.id, c);
+  }
+
+  return prompts.map((p) => {
+    const mergedMap = new Map<string, any>();
+    if (p.category) mergedMap.set(p.category.id, p.category);
+    const ids: string[] = [];
+    if (p.categoryId) ids.push(p.categoryId);
+    for (const cid of p.categoryIds || []) {
+      if (cid && !ids.includes(cid)) ids.push(cid);
+      const found = catMap.get(cid);
+      if (found && !mergedMap.has(found.id)) mergedMap.set(found.id, found);
+    }
+    return {
+      ...p,
+      categoryIds: ids,
+      categories: Array.from(mergedMap.values()),
+    };
+  });
+}
+
 export type PromptSortOption = 'latest' | 'trending' | 'popular' | 'most_viewed' | 'most_favorited' | 'most_copied' | 'daily_shuffle';
 
 /**
@@ -96,7 +131,9 @@ export const promptRepository = {
       AND: [
         notDeletedFilter,
         ...(params.status ? [{ status: params.status }] : []),
-        ...(params.categoryId ? [{ categoryId: params.categoryId }] : []),
+        ...(params.categoryId
+          ? [{ OR: [{ categoryId: params.categoryId }, { categoryIds: { has: params.categoryId } }] }]
+          : []),
         ...(params.aiToolId ? [{ aiToolId: params.aiToolId }] : []),
         ...(params.contentType ? [{ contentType: params.contentType }] : []),
         ...(params.isFeatured !== undefined ? [{ isFeatured: params.isFeatured }] : []),
@@ -116,7 +153,7 @@ export const promptRepository = {
       ],
     };
 
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       prisma.prompt.findMany({
         where,
         include: adminInclude,
@@ -127,6 +164,7 @@ export const promptRepository = {
       prisma.prompt.count({ where }),
     ]);
 
+    const items = await attachMultiCategories(rawItems);
     return { items, total };
   },
 
@@ -158,7 +196,9 @@ export const promptRepository = {
       AND: [
         notDeletedFilter,
         { status: 'PUBLISHED' },
-        ...(params.categoryId ? [{ categoryId: params.categoryId }] : []),
+        ...(params.categoryId
+          ? [{ OR: [{ categoryId: params.categoryId }, { categoryIds: { has: params.categoryId } }] }]
+          : []),
         ...(params.aiToolId ? [{ aiToolId: params.aiToolId }] : []),
         ...(params.contentType ? [{ contentType: params.contentType }] : []),
         ...(params.isFeatured !== undefined ? [{ isFeatured: params.isFeatured }] : []),
@@ -204,12 +244,13 @@ export const promptRepository = {
 
       // Re-order raw items to strictly match the daily deterministic pageIds order
       const itemMap = new Map(rawItems.map((item) => [item.id, item]));
-      const items = pageIds.map((id) => itemMap.get(id)).filter(Boolean) as typeof rawItems;
+      const ordered = pageIds.map((id) => itemMap.get(id)).filter(Boolean) as typeof rawItems;
+      const items = await attachMultiCategories(ordered);
 
       return { items, total };
     }
 
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       prisma.prompt.findMany({
         where,
         include: adminInclude,
@@ -220,6 +261,7 @@ export const promptRepository = {
       prisma.prompt.count({ where }),
     ]);
 
+    const items = await attachMultiCategories(rawItems);
     return { items, total };
   },
 

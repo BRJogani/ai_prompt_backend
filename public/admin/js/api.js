@@ -172,36 +172,36 @@ export const api = {
 
   // Phase 9: Dashboard & Analytics
   getDashboardOverview: (params = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiRequest(`/admin/dashboard/overview${q ? '?' + q : ''}`);
+    const query = new URLSearchParams({ tzOffset: String(-new Date().getTimezoneOffset()), ...params });
+    return apiRequest(`/admin/dashboard/overview?${query.toString()}`);
   },
   getTopPrompts: (metric = 'viewCount', limit = 10, range = 'today', from, to) => {
-    const params = new URLSearchParams({ metric, limit, range });
+    const params = new URLSearchParams({ metric, limit, range, tzOffset: String(-new Date().getTimezoneOffset()) });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return apiRequest(`/admin/dashboard/top-prompts?${params.toString()}`);
   },
   getTopCategories: (limit = 10, range = 'today', from, to) => {
-    const params = new URLSearchParams({ limit, range });
+    const params = new URLSearchParams({ limit, range, tzOffset: String(-new Date().getTimezoneOffset()) });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return apiRequest(`/admin/dashboard/top-categories?${params.toString()}`);
   },
   getEventsTimeseries: (range = 'today', eventType, from, to) => {
-    const params = new URLSearchParams({ range });
+    const params = new URLSearchParams({ range, tzOffset: String(-new Date().getTimezoneOffset()) });
     if (eventType) params.set('eventType', eventType);
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return apiRequest(`/admin/dashboard/timeseries?${params.toString()}`);
   },
   getDauTimeseries: (range = 'today', from, to) => {
-    const params = new URLSearchParams({ range });
+    const params = new URLSearchParams({ range, tzOffset: String(-new Date().getTimezoneOffset()) });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return apiRequest(`/admin/dashboard/dau-timeseries?${params.toString()}`);
   },
   getEngagementStats: (range = 'today', from, to) => {
-    const params = new URLSearchParams({ range });
+    const params = new URLSearchParams({ range, tzOffset: String(-new Date().getTimezoneOffset()) });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return apiRequest(`/admin/dashboard/engagement?${params.toString()}`);
@@ -241,8 +241,14 @@ export const api = {
   createPrompt: (data) => apiRequest('/admin/prompts', { method: 'POST', body: JSON.stringify(data) }),
   updatePrompt: (id, data) => apiRequest(`/admin/prompts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deletePrompt: (id) => apiRequest(`/admin/prompts/${id}`, { method: 'DELETE' }),
+  duplicatePrompt: (id) => apiRequest(`/admin/prompts/${id}/duplicate`, { method: 'POST' }),
+  publishPrompt: (id) => apiRequest(`/admin/prompts/${id}/publish`, { method: 'POST' }),
+  unpublishPrompt: (id) => apiRequest(`/admin/prompts/${id}/unpublish`, { method: 'POST' }),
+  archivePrompt: (id) => apiRequest(`/admin/prompts/${id}/archive`, { method: 'POST' }),
+  setPromptFlags: (id, flags) => apiRequest(`/admin/prompts/${id}/flags`, { method: 'PATCH', body: JSON.stringify(flags) }),
   getTopPinnedPrompts: () => apiRequest('/admin/prompts/top-pinned'),
-  toggleTopPinnedPrompt: (promptId) => apiRequest('/admin/prompts/top-pinned/toggle', { method: 'POST', body: JSON.stringify({ promptId }) }),
+  toggleTopPinnedPrompt: (promptId, schedule = null) => apiRequest('/admin/prompts/top-pinned/toggle', { method: 'POST', body: JSON.stringify({ promptId, ...(schedule || {}) }) }),
+  updateTopPinnedSchedule: (promptId, schedule) => apiRequest('/admin/prompts/top-pinned/schedule', { method: 'PATCH', body: JSON.stringify({ promptId, ...schedule }) }),
   reorderTopPinnedPrompts: (pinnedIds) => apiRequest('/admin/prompts/top-pinned/reorder', { method: 'PUT', body: JSON.stringify({ pinnedIds }) }),
 
   // Categories
@@ -282,6 +288,7 @@ export const api = {
 
   // App Config & Settings
   getAppConfig: () => apiRequest('/admin/app-config'),
+  createAppSetting: (data) => apiRequest('/admin/app-config', { method: 'POST', body: JSON.stringify(data) }),
   updateAppSetting: (key, value) => apiRequest(`/admin/app-config/${key}`, { method: 'PATCH', body: JSON.stringify({ value }) }),
   getAppVersions: () => apiRequest('/admin/app-version'),
   updateAppVersion: (platform, data) => apiRequest(`/admin/app-version/${platform}`, { method: 'PUT', body: JSON.stringify(data) }),
