@@ -13,6 +13,7 @@ const eventTypeEnum = z.enum([
   'CATEGORY_VIEW',
   'SEARCH',
   'AI_TOOL_CLICK',
+  'NOTIFICATION_OPEN',
 ]);
 
 export const trackEventSchema = z.object({
@@ -20,6 +21,7 @@ export const trackEventSchema = z.object({
   promptId: idSchema.optional(),
   categoryId: idSchema.optional(),
   aiToolId: idSchema.optional(),
+  notificationId: idSchema.optional(),
   /** Free-form payload — e.g. the search query text, or a share destination. */
   metadata: z.record(z.unknown()).optional(),
 });

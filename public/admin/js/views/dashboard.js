@@ -234,6 +234,7 @@ export async function renderDashboard(container, app) {
               <option value="PROMPT_SHARE" ${currentEventTypeFilter === 'PROMPT_SHARE' ? 'selected' : ''}>Shares</option>
               <option value="CATEGORY_VIEW" ${currentEventTypeFilter === 'CATEGORY_VIEW' ? 'selected' : ''}>Category Views</option>
               <option value="SEARCH" ${currentEventTypeFilter === 'SEARCH' ? 'selected' : ''}>Searches</option>
+              <option value="NOTIFICATION_OPEN" ${currentEventTypeFilter === 'NOTIFICATION_OPEN' ? 'selected' : ''}>Notification Opens</option>
               <option value="APP_OPEN" ${currentEventTypeFilter === 'APP_OPEN' ? 'selected' : ''}>App Opens</option>
             </select>
             <!-- Metric Type Toggle: DAU vs Events -->
@@ -568,7 +569,7 @@ async function loadOverviewStats(container) {
     // Views Card
     if (elViews) elViews.textContent = (engagement?.totalViews || 0).toLocaleString();
     if (elEngagementSub) {
-      elEngagementSub.textContent = `${(engagement?.uniqueViewers || 0).toLocaleString()} viewers • ${(engagement?.totalFavorites || 0).toLocaleString()} saves • ${(exploration?.totalSearches || 0).toLocaleString()} searches`;
+      elEngagementSub.textContent = `${(engagement?.uniqueViewers || 0).toLocaleString()} viewers • ${(engagement?.totalFavorites || 0).toLocaleString()} saves • ${(exploration?.totalSearches || 0).toLocaleString()} searches • ${(exploration?.totalNotificationOpens || 0).toLocaleString()} notif opens`;
     }
 
     // Platform, Showcase & Library Strip

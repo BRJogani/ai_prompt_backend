@@ -232,6 +232,42 @@ export const api = {
     return apiRequest(`/admin/audit-logs?${q}`);
   },
 
+  // Push Notifications & Retention Analytics
+  getNotificationStats: (range = '30d', from, to) => {
+    const params = new URLSearchParams({ range, tzOffset: String(-new Date().getTimezoneOffset()) });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return apiRequest(`/admin/notifications/stats?${params.toString()}`);
+  },
+  estimateNotificationAudience: (segment = 'ALL') =>
+    apiRequest(`/admin/notifications/estimate?${new URLSearchParams({ segment }).toString()}`),
+  getNotificationCampaigns: (params = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiRequest(`/admin/notifications/campaigns?${q}`);
+  },
+  createNotificationCampaign: (data) =>
+    apiRequest('/admin/notifications/campaigns', { method: 'POST', body: JSON.stringify(data) }),
+  sendNotificationCampaign: (id) =>
+    apiRequest(`/admin/notifications/campaigns/${id}/send`, { method: 'POST' }),
+  deleteNotificationCampaign: (id) =>
+    apiRequest(`/admin/notifications/campaigns/${id}`, { method: 'DELETE' }),
+  uploadNotificationImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = localStorage.getItem('admin_token');
+    return fetch(`${API_BASE}/admin/notifications/upload-image`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    }).then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.message || 'Notification image upload failed');
+      return data;
+    });
+  },
+
   // Prompts
   getPrompts: (params = {}) => {
     const q = new URLSearchParams(params).toString();

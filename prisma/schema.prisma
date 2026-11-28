@@ -71,6 +71,35 @@ enum AnalyticsEventType {
   CATEGORY_VIEW
   SEARCH
   AI_TOOL_CLICK
+  NOTIFICATION_OPEN
+}
+
+/// Target audience segments for push notification retention campaigns.
+enum NotificationSegment {
+  ALL
+  FREE_USERS
+  PRO_USERS
+  INACTIVE_3D
+  INACTIVE_7D
+  ANDROID
+  IOS
+}
+
+/// Destination opened when a user taps a push notification.
+enum NotificationTargetType {
+  HOME
+  PROMPT
+  CATEGORY
+  PRO
+}
+
+/// Dispatch lifecycle of a push notification campaign.
+enum NotificationCampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  FAILED
 }
 
 /// Ad unit types (Section 20).
@@ -399,6 +428,9 @@ model AnalyticsEvent {
   aiToolId String? @map("ai_tool_id") @db.ObjectId
   aiTool   AiTool? @relation(fields: [aiToolId], references: [id], onDelete: SetNull)
 
+  notificationId String?               @map("notification_id") @db.ObjectId
+  notification   NotificationCampaign? @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+
   /// Free-form event payload (e.g. search query text, share channel).
   metadata   Json?
   platform   DevicePlatform?
@@ -409,6 +441,7 @@ model AnalyticsEvent {
   @@index([createdAt])
   @@index([promptId])
   @@index([userId])
+  @@index([notificationId])
   @@index([eventType, createdAt])
   @@map("analytics_events")
 }
@@ -597,6 +630,34 @@ model NotificationToken {
 
   @@index([userId])
   @@map("notification_tokens")
+}
+
+model NotificationCampaign {
+  id               String                     @id @default(auto()) @map("_id") @db.ObjectId
+  title            String
+  body             String
+  imageUrl         String?                    @map("image_url")
+  targetType       NotificationTargetType     @default(HOME) @map("target_type")
+  targetId         String?                    @map("target_id")
+  segment          NotificationSegment        @default(ALL)
+  status           NotificationCampaignStatus @default(DRAFT)
+  scheduledAt      DateTime?                  @map("scheduled_at")
+  sentAt           DateTime?                  @map("sent_at")
+  totalTargeted    Int                        @default(0) @map("total_targeted")
+  successCount     Int                        @default(0) @map("success_count")
+  failureCount     Int                        @default(0) @map("failure_count")
+  openCount        Int                        @default(0) @map("open_count")
+  errorMessage     String?                    @map("error_message")
+  createdByAdminId String?                    @map("created_by_admin_id") @db.ObjectId
+  createdAt        DateTime                   @default(now()) @map("created_at")
+  updatedAt        DateTime                   @updatedAt @map("updated_at")
+
+  openEvents AnalyticsEvent[]
+
+  @@index([status])
+  @@index([scheduledAt])
+  @@index([createdAt])
+  @@map("notification_campaigns")
 }
 
 // =============================================================================

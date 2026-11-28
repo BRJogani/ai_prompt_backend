@@ -14,17 +14,18 @@ import { renderReports } from './views/reports.js';
 import { renderAdminUsers } from './views/adminUsers.js';
 import { renderPromptEditor } from './views/promptEditor.js';
 import { renderPurchases } from './views/purchases.js';
+import { renderNotifications } from './views/notifications.js';
 
 const ROLE_VIEWS = {
   SUPER_ADMIN: null, // All views allowed
   CONTENT_ADMIN: new Set([
-    'dashboard', 'prompts', 'top-pinned', 'prompt-editor', 'categories', 'ai-tools', 'reports', 'audit-logs',
+    'dashboard', 'prompts', 'top-pinned', 'prompt-editor', 'categories', 'ai-tools', 'notifications', 'reports', 'audit-logs',
   ]),
   EDITOR: new Set([
     'prompts', 'prompt-editor', 'categories', 'ai-tools',
   ]),
   ANALYTICS: new Set([
-    'dashboard', 'reports', 'audit-logs',
+    'dashboard', 'notifications', 'reports', 'audit-logs',
   ]),
 };
 
@@ -223,6 +224,10 @@ class AdminApp {
                 <i data-lucide="crown" style="width: 18px; height: 18px;"></i>
                 <span class="nav-label">Purchases</span>
                 <span class="nav-badge badge-iap">IAP</span>
+              </a>
+              <a class="nav-item ${this.currentView === 'notifications' ? 'active' : ''}" data-view="notifications" data-tooltip="Notifications" title="Push Notifications">
+                <i data-lucide="bell-ring" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">Notifications</span>
               </a>
             </div>
 
@@ -491,6 +496,9 @@ class AdminApp {
         break;
       case 'purchases':
         renderPurchases(container, this);
+        break;
+      case 'notifications':
+        renderNotifications(container, this);
         break;
       case 'reports':
         renderReports(container, this);

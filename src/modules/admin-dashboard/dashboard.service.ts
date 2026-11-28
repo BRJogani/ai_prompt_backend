@@ -322,6 +322,7 @@ export const dashboardService = {
         totalPromptViews: periodViews,
         totalPromptCopies: periodCopies,
         totalSearches: periodEventCounts['SEARCH'] ?? 0,
+        totalNotificationOpens: periodEventCounts['NOTIFICATION_OPEN'] ?? 0,
       },
       eventCounts: periodEventCounts,
       allTimeEventCounts,

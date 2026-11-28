@@ -53,6 +53,7 @@ const analyticsEventTypeEnum = z.enum([
   'CATEGORY_VIEW',
   'SEARCH',
   'AI_TOOL_CLICK',
+  'NOTIFICATION_OPEN',
 ]);
 
 export const eventsTimeseriesQuerySchema = z.object({

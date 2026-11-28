@@ -4,7 +4,7 @@ import { CloudinaryError } from '@utils/ApiError';
 import { logger } from '@config/logger';
 
 /** Top-level Cloudinary folders, per the recommended structure in Section 8. */
-export type CloudinaryFolder = 'categories' | 'prompts' | 'ai-tools' | 'banners';
+export type CloudinaryFolder = 'categories' | 'prompts' | 'ai-tools' | 'banners' | 'notifications';
 
 export interface CloudinaryUploadResult {
   publicId: string;

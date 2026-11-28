@@ -41,6 +41,12 @@ const envSchema = z.object({
 
   // Background jobs
   TRENDING_RECALC_INTERVAL_MINUTES: z.coerce.number().int().positive().default(15),
+
+  // Firebase Cloud Messaging (optional until configured)
+  FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
+  FIREBASE_PROJECT_ID: z.string().optional().default(''),
+  FIREBASE_CLIENT_EMAIL: z.string().optional().default(''),
+  FIREBASE_PRIVATE_KEY: z.string().optional().default(''),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

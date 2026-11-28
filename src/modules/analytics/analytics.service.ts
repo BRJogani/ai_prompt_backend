@@ -1,4 +1,5 @@
 import { AnalyticsEventType, DevicePlatform } from '@prisma/client';
+import { prisma } from '@config/database';
 import { analyticsRepository } from './analytics.repository';
 import { promptRepository } from '@modules/prompts/prompt.repository';
 import { NotFoundError } from '@utils/ApiError';
@@ -8,6 +9,7 @@ interface TrackEventParams {
   promptId?: string;
   categoryId?: string;
   aiToolId?: string;
+  notificationId?: string;
   metadata?: Record<string, unknown>;
   userId: string;
   platform?: DevicePlatform;
@@ -44,10 +46,17 @@ export const analyticsService = {
       promptId: params.promptId,
       categoryId: params.categoryId,
       aiToolId: params.aiToolId,
+      notificationId: params.notificationId,
       metadata: (params.metadata as any) ?? undefined,
       platform: params.platform,
       appVersion: params.appVersion,
     });
+
+    if (params.eventType === 'NOTIFICATION_OPEN' && params.notificationId && typeof prisma.notificationCampaign?.update === 'function') {
+      await prisma.notificationCampaign
+        .update({ where: { id: params.notificationId }, data: { openCount: { increment: 1 } } })
+        .catch(() => undefined);
+    }
 
     if (params.promptId) {
       if (VIEW_EVENTS.has(params.eventType) && isFirstView) {
