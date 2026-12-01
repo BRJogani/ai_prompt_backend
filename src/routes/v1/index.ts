@@ -21,6 +21,7 @@ import { adminAuditLogRouter } from '@modules/audit-logs/audit-log.routes';
 import { adminAdminUserRouter } from '@modules/admin-users/admin-user.routes';
 import { adminPurchaseRouter, publicPurchaseRouter } from '@modules/purchases/purchase.routes';
 import { adminNotificationRouter, publicNotificationRouter } from '@modules/notifications/notification.routes';
+import { adminUserRouter } from '@modules/users/user.routes';
 import { validate } from '@middleware/validate';
 import { promptSearchQuerySchema } from '@validators/prompt.validator';
 
@@ -59,6 +60,7 @@ router.use('/admin/audit-logs', adminAuditLogRouter);
 router.use('/admin/admin-users', adminAdminUserRouter);
 router.use('/admin/purchases', adminPurchaseRouter);
 router.use('/admin/notifications', adminNotificationRouter);
+router.use('/admin/users', adminUserRouter);
 
 // Public — reference data reads (Phase 4)
 router.use('/categories', publicCategoryRouter);

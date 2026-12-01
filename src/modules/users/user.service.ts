@@ -1,4 +1,5 @@
 import { DevicePlatform } from '@prisma/client';
+import { AdminUsersListQuery } from '@validators/user.validator';
 import { userRepository } from './user.repository';
 
 interface DeviceMetadata {
@@ -23,6 +24,8 @@ export const userService = {
     if (existing) {
       return userRepository.touch(existing.id, {
         lastActiveAt: new Date(),
+        isUninstalled: false,
+        uninstalledAt: null,
         ...(metadata.appVersion ? { appVersion: metadata.appVersion } : {}),
         ...(metadata.deviceModel ? { deviceModel: metadata.deviceModel } : {}),
         ...(metadata.osVersion ? { osVersion: metadata.osVersion } : {}),
@@ -38,6 +41,10 @@ export const userService = {
       osVersion: metadata.osVersion,
       language: metadata.language,
     });
+  },
+
+  listAdmin(query: AdminUsersListQuery) {
+    return userRepository.listAdmin(query);
   },
 };
 

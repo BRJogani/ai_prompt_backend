@@ -15,12 +15,35 @@ function shiftToClientTz(date: Date, tzOffsetMinutes = 0): string {
 }
 
 export const notificationService = {
-  registerToken(userId: string, fcmToken: string, platform: DevicePlatform = 'OTHER') {
-    return notificationRepository.upsertToken(userId, fcmToken, platform);
+  async registerToken(userId: string, fcmToken: string, platform: DevicePlatform = 'OTHER') {
+    const tokenRecord = await notificationRepository.upsertToken(userId, fcmToken, platform);
+    if (typeof prisma.user?.update === 'function') {
+      await prisma.user
+        .update({
+          where: { id: userId },
+          data: { notificationsEnabled: true, isUninstalled: false, uninstalledAt: null },
+        })
+        .catch(() => undefined);
+    }
+    return tokenRecord;
   },
 
-  unregisterToken(userId: string, fcmToken?: string) {
-    return notificationRepository.deactivateUserTokens(userId, fcmToken);
+  async unregisterToken(userId: string, fcmToken?: string) {
+    const res = await notificationRepository.deactivateUserTokens(userId, fcmToken);
+    if (typeof prisma.user?.update === 'function') {
+      await prisma.user.update({ where: { id: userId }, data: { notificationsEnabled: false } }).catch(() => undefined);
+    }
+    return res;
+  },
+
+  async syncNotificationStatus(userId: string, enabled: boolean) {
+    if (typeof prisma.user?.update === 'function') {
+      await prisma.user.update({ where: { id: userId }, data: { notificationsEnabled: enabled } }).catch(() => undefined);
+    }
+    if (!enabled) {
+      await notificationRepository.deactivateUserTokens(userId).catch(() => undefined);
+    }
+    return { notificationsEnabled: enabled };
   },
 
   async recordOpen(params: {
@@ -121,13 +144,15 @@ export const notificationService = {
         await notificationRepository.deactivateTokensByValue(result.invalidTokens);
       }
 
+      const errorSummary = result.failureReasons?.length ? result.failureReasons.join(' | ').slice(0, 400) : null;
+
       const updated = await notificationRepository.updateCampaign(campaignId, {
-        status: 'SENT',
+        status: result.successCount === 0 && result.failureCount > 0 ? 'FAILED' : 'SENT',
         sentAt: new Date(),
         totalTargeted: tokens.length,
         successCount: result.successCount,
         failureCount: result.failureCount,
-        errorMessage: null,
+        errorMessage: errorSummary,
       });
 
       await recordAuditLog({
@@ -378,6 +403,64 @@ export const notificationService = {
       },
       opensTimeseries,
       segmentBreakdown,
+    };
+  },
+
+  async getCampaignStats(campaignId: string, tzOffset = 0) {
+    const campaign = await notificationRepository.findCampaignById(campaignId);
+    if (!campaign) throw new NotFoundError('Notification campaign not found');
+
+    const openEvents = await prisma.analyticsEvent.findMany({
+      where: {
+        eventType: 'NOTIFICATION_OPEN',
+        notificationId: campaign.id,
+      },
+      select: {
+        userId: true,
+        platform: true,
+        createdAt: true,
+      },
+    });
+
+    const uniqueUsers = new Set<string>();
+    const platformBreakdown = { ANDROID: 0, IOS: 0, OTHER: 0 };
+    const dailyMap = new Map<string, { opens: number; users: Set<string> }>();
+
+    for (const ev of openEvents) {
+      if (ev.userId) uniqueUsers.add(ev.userId);
+      if (ev.platform === 'ANDROID') platformBreakdown.ANDROID += 1;
+      else if (ev.platform === 'IOS') platformBreakdown.IOS += 1;
+      else platformBreakdown.OTHER += 1;
+
+      const day = shiftToClientTz(ev.createdAt, tzOffset);
+      const bucket = dailyMap.get(day) ?? { opens: 0, users: new Set() };
+      bucket.opens += 1;
+      if (ev.userId) bucket.users.add(ev.userId);
+      dailyMap.set(day, bucket);
+    }
+
+    const totalOpens = Math.max(campaign.openCount ?? 0, openEvents.length);
+    const deliveryRate =
+      campaign.totalTargeted > 0
+        ? `${Math.min(100, Math.round((campaign.successCount / campaign.totalTargeted) * 100))}%`
+        : '0%';
+    const openRate =
+      campaign.successCount > 0
+        ? `${Math.min(100, Math.round((totalOpens / campaign.successCount) * 100))}%`
+        : '0%';
+
+    const opensTimeline = [...dailyMap.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([date, b]) => ({ date, opens: b.opens, uniqueUsers: b.users.size }));
+
+    return {
+      campaign,
+      deliveryRate,
+      openRate,
+      totalOpens,
+      uniqueOpeners: uniqueUsers.size,
+      platformBreakdown,
+      opensTimeline,
     };
   },
 

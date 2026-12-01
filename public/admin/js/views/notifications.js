@@ -119,6 +119,13 @@ export async function renderNotifications(container) {
         </div>
       </div>
 
+      <!-- Overall All-Time Notification & Audience Summary Strip -->
+      <div class="card" style="padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; background: rgba(30, 41, 59, 0.45);">
+        <div id="notif-overall-summary" style="font-size: 0.82rem; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;">
+          <span>Loading overall statistics...</span>
+        </div>
+      </div>
+
       <!-- Opens Trend Chart & Segment Stats -->
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;" class="dashboard-grid">
         <div class="card" style="padding: 20px;">
@@ -204,6 +211,15 @@ export async function renderNotifications(container) {
       container.querySelector('#notif-kpi-period-opens').textContent = (opens.opensInPeriod || 0).toLocaleString();
       container.querySelector('#notif-kpi-period-sub').textContent =
         `${opens.uniqueOpenersInPeriod || 0} unique users opened via notification`;
+
+      const overallEl = container.querySelector('#notif-overall-summary');
+      if (overallEl) {
+        overallEl.innerHTML = `
+          <span><strong style="color: #fff;">Overall All-Time:</strong> ${camps.totalSent || 0} Sent &bull; ${camps.totalScheduled || 0} Scheduled</span>
+          <span><strong style="color: #22d3ee;">${(camps.totalTargeted || 0).toLocaleString()}</strong> Targeted &bull; <strong style="color: #34d399;">${(camps.totalDelivered || 0).toLocaleString()}</strong> Delivered &bull; <strong style="color: #fb7185;">${(camps.totalFailed || 0).toLocaleString()}</strong> Failed</span>
+          <span><strong style="color: #c084fc;">Audience:</strong> ${tokens.proTokens || 0} PRO &bull; ${tokens.inactive3dTokens || 0} Inactive 3d+ &bull; ${tokens.inactive7dTokens || 0} Inactive 7d+</span>
+        `;
+      }
 
       renderOpensChart(d.opensTimeseries || []);
       renderSegmentBreakdown(d.segmentBreakdown || []);
@@ -310,7 +326,7 @@ export async function renderNotifications(container) {
               <th style="text-align: right;">App Opens (Users)</th>
               <th style="text-align: right;">Open Rate</th>
               <th>Date</th>
-              ${canSend ? '<th style="text-align: right;">Actions</th>' : ''}
+              <th style="text-align: right;">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -341,16 +357,22 @@ export async function renderNotifications(container) {
                   </td>
                   <td style="text-align: right;"><span class="badge badge-success">${escapeHtml(c.openRate || '0%')}</span></td>
                   <td style="font-size: 0.74rem; color: var(--text-muted); white-space: nowrap;">${dt ? escapeHtml(new Date(dt).toLocaleString()) : '-'}</td>
-                  ${canSend ? `
-                    <td style="text-align: right; white-space: nowrap;">
+                  <td style="text-align: right; white-space: nowrap;">
+                    <button type="button" class="btn-icon notif-stats-btn" data-id="${c.id}" title="View Notification Statistics" style="color: #22d3ee; display: inline-flex;">
+                      <i data-lucide="bar-chart-2" style="width: 14px; height: 14px;"></i>
+                    </button>
+                    ${canSend ? `
+                      <button type="button" class="btn-icon notif-duplicate-btn" data-id="${c.id}" title="Duplicate Notification" style="color: #a5b4fc; display: inline-flex;">
+                        <i data-lucide="copy" style="width: 14px; height: 14px;"></i>
+                      </button>
                       ${c.status !== 'SENT' ? `
                         <button type="button" class="btn btn-secondary btn-sm notif-send-now-btn" data-id="${c.id}" style="padding: 3px 8px; font-size: 0.74rem;">Send Now</button>
                       ` : ''}
                       <button type="button" class="btn-icon notif-del-btn" data-id="${c.id}" title="Delete" style="color: #fb7185; display: inline-flex;">
                         <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
                       </button>
-                    </td>
-                  ` : ''}
+                    ` : ''}
+                  </td>
                 </tr>
               `;
             }).join('')}
@@ -359,6 +381,23 @@ export async function renderNotifications(container) {
       `;
 
       if (window.lucide) window.lucide.createIcons();
+
+      el.querySelectorAll('.notif-stats-btn').forEach((btn) => {
+        btn.addEventListener('click', () => openCampaignStatsModal(btn.getAttribute('data-id')));
+      });
+
+      el.querySelectorAll('.notif-duplicate-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const orig = list.find((item) => item.id === btn.getAttribute('data-id'));
+          if (!orig) return;
+          openComposeNotificationModal(
+            async () => {
+              await Promise.all([loadStats(), loadCampaigns()]);
+            },
+            orig,
+          );
+        });
+      });
 
       el.querySelectorAll('.notif-send-now-btn').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -399,11 +438,155 @@ export async function renderNotifications(container) {
   await Promise.all([loadStats(), loadCampaigns()]);
 }
 
-function openComposeNotificationModal(onSuccess) {
+async function openCampaignStatsModal(campaignId) {
   document.querySelectorAll('.modal-backdrop').forEach((el) => el.remove());
 
-  let selectedTarget = null; // { id, label, subtitle, imageUrl }
-  let customUploadedImage = false;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `
+    <div class="modal-dialog" style="max-width: 680px; width: 94vw;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <i data-lucide="bar-chart-2" style="color: #22d3ee; width: 18px; height: 18px;"></i>
+          <h3 class="modal-title">Notification Statistics</h3>
+        </div>
+        <button type="button" class="btn-icon modal-close-btn" id="camp-stats-close" aria-label="Close">
+          <i data-lucide="x" style="width: 18px; height: 18px;"></i>
+        </button>
+      </div>
+      <div class="modal-body" id="camp-stats-body" style="max-height: 75vh; overflow-y: auto;">
+        <div style="padding: 36px; text-align: center; color: var(--text-muted);">Loading notification analytics...</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="camp-stats-cancel">Close</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(backdrop);
+  if (window.lucide) window.lucide.createIcons();
+  requestAnimationFrame(() => backdrop.classList.add('open'));
+
+  let chartInst = null;
+  const close = () => {
+    if (chartInst) chartInst.destroy();
+    backdrop.classList.remove('open');
+    setTimeout(() => backdrop.remove(), 200);
+  };
+  backdrop.querySelector('#camp-stats-close')?.addEventListener('click', close);
+  backdrop.querySelector('#camp-stats-cancel')?.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  try {
+    const res = await api.getNotificationCampaignStats(campaignId);
+    const d = res.data || {};
+    const c = d.campaign || {};
+    const pb = d.platformBreakdown || {};
+    const timeline = d.opensTimeline || [];
+
+    const bodyEl = backdrop.querySelector('#camp-stats-body');
+    bodyEl.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+          ${c.imageUrl ? `<img src="${escapeHtml(c.imageUrl)}" style="width: 54px; height: 54px; border-radius: 8px; object-fit: cover; flex-shrink: 0;" />` : ''}
+          <div style="min-width: 0; flex: 1;">
+            <div style="font-weight: 700; color: #fff; font-size: 0.95rem;">${escapeHtml(c.title || '')}</div>
+            <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 2px;">${escapeHtml(c.body || '')}</div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
+              <span class="badge badge-neutral">${escapeHtml(SEGMENT_LABELS[c.segment] || c.segment || 'ALL')}</span>
+              <span class="badge badge-purple">${escapeHtml(c.targetType || 'HOME')}</span>
+              ${getStatusBadge(c.status)}
+            </div>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px;">
+          <div style="padding: 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255,255,255,0.08);">
+            <div style="font-size: 0.72rem; color: var(--text-muted);">Targeted Devices</div>
+            <div style="font-size: 1.25rem; font-weight: 800; color: #fff;">${(c.totalTargeted || 0).toLocaleString()}</div>
+          </div>
+          <div style="padding: 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(6,182,212,0.25);">
+            <div style="font-size: 0.72rem; color: var(--text-muted);">Delivered (${escapeHtml(d.deliveryRate || '0%')})</div>
+            <div style="font-size: 1.25rem; font-weight: 800; color: #22d3ee;">${(c.successCount || 0).toLocaleString()}</div>
+            <div style="font-size: 0.7rem; color: #fb7185;">Failed: ${(c.failureCount || 0).toLocaleString()}</div>
+          </div>
+          <div style="padding: 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(16,185,129,0.25);">
+            <div style="font-size: 0.72rem; color: var(--text-muted);">App Opens (${escapeHtml(d.openRate || '0%')})</div>
+            <div style="font-size: 1.25rem; font-weight: 800; color: #34d399;">${(d.totalOpens || 0).toLocaleString()}</div>
+            <div style="font-size: 0.7rem; color: var(--text-secondary);">Unique Users: ${(d.uniqueOpeners || 0).toLocaleString()}</div>
+          </div>
+          <div style="padding: 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(99,102,241,0.25);">
+            <div style="font-size: 0.72rem; color: var(--text-muted);">Opens by Platform</div>
+            <div style="font-size: 0.85rem; font-weight: 700; color: #a5b4fc; margin-top: 6px;">Android: ${pb.ANDROID || 0}</div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary);">iOS: ${pb.IOS || 0} &bull; Other: ${pb.OTHER || 0}</div>
+          </div>
+        </div>
+
+        <div style="padding: 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255,255,255,0.08);">
+          <div style="font-size: 0.84rem; font-weight: 700; color: #fff; margin-bottom: 8px;">Opens Over Time</div>
+          <div style="height: 170px; position: relative;">
+            <canvas id="single-camp-opens-chart"></canvas>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const canvas = bodyEl.querySelector('#single-camp-opens-chart');
+    if (canvas && window.Chart) {
+      chartInst = new window.Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: timeline.length ? timeline.map((t) => t.date) : ['No Opens Recorded'],
+          datasets: [
+            {
+              label: 'Opens',
+              data: timeline.length ? timeline.map((t) => t.opens) : [0],
+              backgroundColor: 'rgba(16, 185, 129, 0.6)',
+              borderColor: '#34d399',
+              borderWidth: 1.5,
+              borderRadius: 6,
+            },
+            {
+              label: 'Unique Users',
+              data: timeline.length ? timeline.map((t) => t.uniqueUsers) : [0],
+              backgroundColor: 'rgba(99, 102, 241, 0.6)',
+              borderColor: '#818cf8',
+              borderWidth: 1.5,
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: '#cbd5e1', boxWidth: 12 } } },
+          scales: {
+            x: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
+            y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8', stepSize: 1 } },
+          },
+        },
+      });
+    }
+  } catch (err) {
+    const bodyEl = backdrop.querySelector('#camp-stats-body');
+    if (bodyEl) bodyEl.innerHTML = `<div style="padding: 24px; text-align: center; color: #fb7185;">Failed to load statistics: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function openComposeNotificationModal(onSuccess, initialData = null) {
+  document.querySelectorAll('.modal-backdrop').forEach((el) => el.remove());
+
+  let selectedTarget = initialData?.targetId && (initialData.targetType === 'PROMPT' || initialData.targetType === 'CATEGORY')
+    ? {
+        id: initialData.targetId,
+        label: `Selected ${initialData.targetType} (${initialData.targetId})`,
+        subtitle: 'Loaded from duplicated campaign',
+        imageUrl: initialData.imageUrl || '',
+      }
+    : null;
+  let customUploadedImage = Boolean(initialData?.imageUrl);
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -412,7 +595,7 @@ function openComposeNotificationModal(onSuccess) {
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 8px;">
           <i data-lucide="send-horizontal" style="color: #818cf8; width: 18px; height: 18px;"></i>
-          <h3 class="modal-title">Compose &amp; Send Notification</h3>
+          <h3 class="modal-title">${initialData ? 'Duplicate &amp; Send Notification' : 'Compose &amp; Send Notification'}</h3>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
           <span id="notif-audience-badge" class="badge badge-purple" style="font-size: 0.72rem;">Est. Audience: --</span>
@@ -669,6 +852,23 @@ function openComposeNotificationModal(onSuccess) {
   });
 
   updateEstimate();
+
+  if (initialData) {
+    backdrop.querySelector('#notif-title').value = initialData.title || '';
+    backdrop.querySelector('#notif-body').value = initialData.body || '';
+    if (initialData.segment) segSelect.value = initialData.segment;
+    if (initialData.targetType) targetTypeSelect.value = initialData.targetType;
+    if (initialData.imageUrl) {
+      imageInput.value = initialData.imageUrl;
+      syncImagePreview();
+    }
+    if (initialData.targetType === 'PROMPT' || initialData.targetType === 'CATEGORY') {
+      targetGroup.style.display = 'flex';
+      targetLabel.textContent = initialData.targetType === 'PROMPT' ? 'Selected Prompt *' : 'Selected Category *';
+      renderTargetSummary();
+    }
+    updateEstimate();
+  }
 }
 
 async function openTargetPickerDialog(targetType, onSelect) {

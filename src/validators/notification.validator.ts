@@ -29,6 +29,11 @@ export const unregisterTokenSchema = z.object({
 });
 export type UnregisterTokenInput = z.infer<typeof unregisterTokenSchema>;
 
+export const syncNotificationStatusSchema = z.object({
+  enabled: z.boolean(),
+});
+export type SyncNotificationStatusInput = z.infer<typeof syncNotificationStatusSchema>;
+
 export const recordNotificationOpenSchema = z.object({
   campaignId: idSchema.optional(),
   notificationId: idSchema.optional(),

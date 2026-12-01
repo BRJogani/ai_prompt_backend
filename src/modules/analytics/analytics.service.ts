@@ -16,6 +16,12 @@ interface TrackEventParams {
   appVersion?: string;
 }
 
+type UserCounterField =
+  | 'promptViewCount'
+  | 'nativeAdCount'
+  | 'interstitialAdCount'
+  | 'rewardedAdCount';
+
 /**
  * Event types whose corresponding Prompt counter is maintained here.
  * PROMPT_FAVORITE/PROMPT_UNFAVORITE are deliberately excluded: the
@@ -26,6 +32,28 @@ interface TrackEventParams {
 const VIEW_EVENTS = new Set<AnalyticsEventType>(['PROMPT_VIEW']);
 const COPY_EVENTS = new Set<AnalyticsEventType>(['PROMPT_COPY']);
 const SHARE_EVENTS = new Set<AnalyticsEventType>(['PROMPT_SHARE']);
+
+const USER_COUNTER_FIELD_MAP: Partial<Record<AnalyticsEventType, UserCounterField>> = {
+  PROMPT_VIEW: 'promptViewCount',
+  AD_NATIVE_IMPRESSION: 'nativeAdCount',
+  AD_INTERSTITIAL_IMPRESSION: 'interstitialAdCount',
+  AD_REWARDED_IMPRESSION: 'rewardedAdCount',
+};
+
+async function incrementUserCounters(
+  userId: string,
+  counts: Partial<Record<UserCounterField, number>>,
+) {
+  if (typeof prisma.user?.update !== 'function') return;
+  const data: Record<string, { increment: number }> = {};
+  for (const [field, amount] of Object.entries(counts)) {
+    if (amount && amount > 0) {
+      data[field] = { increment: amount };
+    }
+  }
+  if (Object.keys(data).length === 0) return;
+  await prisma.user.update({ where: { id: userId }, data }).catch(() => undefined);
+}
 
 export const analyticsService = {
   async trackEvent(params: TrackEventParams) {
@@ -58,6 +86,11 @@ export const analyticsService = {
         .catch(() => undefined);
     }
 
+    const userField = USER_COUNTER_FIELD_MAP[params.eventType];
+    if (userField) {
+      await incrementUserCounters(params.userId, { [userField]: 1 });
+    }
+
     if (params.promptId) {
       if (VIEW_EVENTS.has(params.eventType) && isFirstView) {
         await promptRepository.incrementViewCount(params.promptId);
@@ -69,6 +102,60 @@ export const analyticsService = {
     }
 
     return event;
+  },
+
+  async trackBatchEvents(params: {
+    events: Array<Omit<TrackEventParams, 'userId' | 'platform' | 'appVersion'>>;
+    userId: string;
+    platform?: DevicePlatform;
+    appVersion?: string;
+  }) {
+    const userCounterDeltas: Partial<Record<UserCounterField, number>> = {};
+    let recorded = 0;
+
+    for (const item of params.events) {
+      if (item.promptId) {
+        const exists = await promptRepository.existsById(item.promptId);
+        if (!exists) continue;
+      }
+
+      let isFirstView = false;
+      if (item.promptId && VIEW_EVENTS.has(item.eventType)) {
+        const alreadyViewed = await analyticsRepository.hasUserViewedPrompt(params.userId, item.promptId);
+        isFirstView = !alreadyViewed;
+      }
+
+      await analyticsRepository.createEvent({
+        userId: params.userId,
+        eventType: item.eventType,
+        promptId: item.promptId,
+        categoryId: item.categoryId,
+        aiToolId: item.aiToolId,
+        notificationId: item.notificationId,
+        metadata: (item.metadata as any) ?? undefined,
+        platform: params.platform,
+        appVersion: params.appVersion,
+      });
+      recorded += 1;
+
+      const userField = USER_COUNTER_FIELD_MAP[item.eventType];
+      if (userField) {
+        userCounterDeltas[userField] = (userCounterDeltas[userField] ?? 0) + 1;
+      }
+
+      if (item.promptId) {
+        if (VIEW_EVENTS.has(item.eventType) && isFirstView) {
+          await promptRepository.incrementViewCount(item.promptId);
+        } else if (COPY_EVENTS.has(item.eventType)) {
+          await promptRepository.incrementCopyCount(item.promptId);
+        } else if (SHARE_EVENTS.has(item.eventType)) {
+          await promptRepository.incrementShareCount(item.promptId);
+        }
+      }
+    }
+
+    await incrementUserCounters(params.userId, userCounterDeltas);
+    return { recorded };
   },
 };
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { paginationQuerySchema } from './common.validator';
+import { idSchema, paginationQuerySchema } from './common.validator';
 
 export const createCategorySchema = z.object({
   name: z.string().min(1, 'Name is required').max(120),
@@ -32,3 +32,8 @@ export const categoryListQuerySchema = paginationQuerySchema.extend({
   isFeatured: z.coerce.boolean().optional(),
 });
 export type CategoryListQuery = z.infer<typeof categoryListQuerySchema>;
+
+export const reorderCategoriesSchema = z.object({
+  orderedIds: z.array(idSchema).min(1, 'orderedIds must contain at least one category id'),
+});
+export type ReorderCategoriesInput = z.infer<typeof reorderCategoriesSchema>;

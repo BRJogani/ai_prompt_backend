@@ -13,6 +13,7 @@ import {
   notificationStatsQuerySchema,
   recordNotificationOpenSchema,
   registerTokenSchema,
+  syncNotificationStatusSchema,
   unregisterTokenSchema,
 } from '@validators/notification.validator';
 import { publicNotificationController, adminNotificationController } from './notification.controller';
@@ -22,6 +23,7 @@ publicNotificationRouter.use(resolveDeviceUser);
 
 publicNotificationRouter.post('/token', validate(registerTokenSchema), publicNotificationController.registerToken);
 publicNotificationRouter.delete('/token', validate(unregisterTokenSchema), publicNotificationController.unregisterToken);
+publicNotificationRouter.put('/status', validate(syncNotificationStatusSchema), publicNotificationController.syncStatus);
 publicNotificationRouter.post('/opened', validate(recordNotificationOpenSchema), publicNotificationController.recordOpen);
 
 export const adminNotificationRouter = Router();
@@ -44,6 +46,12 @@ adminNotificationRouter.get(
   authorize(...DASHBOARD_READ_ROLES),
   validate(listCampaignsQuerySchema, 'query'),
   adminNotificationController.listCampaigns,
+);
+adminNotificationRouter.get(
+  '/campaigns/:id/stats',
+  authorize(...DASHBOARD_READ_ROLES),
+  validate(idParamSchema(), 'params'),
+  adminNotificationController.getCampaignStats,
 );
 adminNotificationRouter.post(
   '/upload-image',

@@ -11,8 +11,24 @@ const INVALID_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token',
 ]);
 
+function stripOuterQuotes(val: string): string {
+  const trimmed = val.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizePrivateKey(raw: string): string {
+  return stripOuterQuotes(raw).replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+}
+
 function parseServiceAccount(): ServiceAccount | null {
-  const rawJson = env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  const rawJson = stripOuterQuotes(env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '');
   if (rawJson) {
     try {
       const jsonText = rawJson.startsWith('{')
@@ -20,7 +36,7 @@ function parseServiceAccount(): ServiceAccount | null {
         : Buffer.from(rawJson, 'base64').toString('utf8');
       const parsed = JSON.parse(jsonText);
       if (parsed.private_key && typeof parsed.private_key === 'string') {
-        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+        parsed.private_key = normalizePrivateKey(parsed.private_key);
       }
       return parsed as ServiceAccount;
     } catch (err) {
@@ -29,11 +45,15 @@ function parseServiceAccount(): ServiceAccount | null {
     }
   }
 
-  if (env.FIREBASE_PROJECT_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY) {
+  const projectId = stripOuterQuotes(env.FIREBASE_PROJECT_ID ?? '');
+  const clientEmail = stripOuterQuotes(env.FIREBASE_CLIENT_EMAIL ?? '');
+  const privateKey = normalizePrivateKey(env.FIREBASE_PRIVATE_KEY ?? '');
+
+  if (projectId && clientEmail && privateKey) {
     return {
-      projectId: env.FIREBASE_PROJECT_ID.trim(),
-      clientEmail: env.FIREBASE_CLIENT_EMAIL.trim(),
-      privateKey: env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+      projectId,
+      clientEmail,
+      privateKey,
     };
   }
 
@@ -77,6 +97,7 @@ export interface MulticastSendResult {
   successCount: number;
   failureCount: number;
   invalidTokens: string[];
+  failureReasons: string[];
 }
 
 export const fcmService = {
@@ -94,12 +115,13 @@ export const fcmService = {
     const messaging = getMessaging(app);
     const uniqueTokens = Array.from(new Set(input.tokens.filter(Boolean)));
     if (uniqueTokens.length === 0) {
-      return { successCount: 0, failureCount: 0, invalidTokens: [] };
+      return { successCount: 0, failureCount: 0, invalidTokens: [], failureReasons: [] };
     }
 
     let successCount = 0;
     let failureCount = 0;
     const invalidTokens: string[] = [];
+    const reasonSet = new Set<string>();
 
     const chunkSize = 500;
     for (let i = 0; i < uniqueTokens.length; i += chunkSize) {
@@ -138,13 +160,21 @@ export const fcmService = {
       failureCount += response.failureCount;
 
       response.responses.forEach((resp: SendResponse, idx: number) => {
-        if (!resp.success && resp.error && INVALID_TOKEN_CODES.has(resp.error.code)) {
-          invalidTokens.push(batch[idx]);
+        if (!resp.success && resp.error) {
+          reasonSet.add(`${resp.error.code || 'unknown'}: ${resp.error.message || 'FCM send error'}`);
+          if (INVALID_TOKEN_CODES.has(resp.error.code)) {
+            invalidTokens.push(batch[idx]);
+          }
         }
       });
     }
 
-    return { successCount, failureCount, invalidTokens };
+    const failureReasons = Array.from(reasonSet).slice(0, 3);
+    if (failureCount > 0) {
+      logger.warn({ failureCount, successCount, failureReasons }, 'FCM multicast had delivery failures');
+    }
+
+    return { successCount, failureCount, invalidTokens, failureReasons };
   },
 };
 

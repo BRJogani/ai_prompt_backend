@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { catchAsync } from '@utils/catchAsync';
 import { sendSuccess } from '@utils/ApiResponse';
 import { analyticsService } from './analytics.service';
-import { TrackEventInput } from '@validators/analytics.validator';
+import { TrackBatchEventsInput, TrackEventInput } from '@validators/analytics.validator';
 import { parseDevicePlatform, headerString } from '@utils/devicePlatform';
 import { recalculateTrendingScores } from '@jobs/recalculateTrending.job';
 import { recordAuditLog } from '@services/audit.service';
@@ -18,6 +18,17 @@ export const analyticsController = {
       appVersion: headerString(req.headers['x-app-version']),
     });
     return sendSuccess(res, event, 'Event recorded', 201);
+  }),
+
+  trackBatch: catchAsync(async (req: Request, res: Response) => {
+    const body = req.body as TrackBatchEventsInput;
+    const result = await analyticsService.trackBatchEvents({
+      events: body.events,
+      userId: req.deviceUser!.id,
+      platform: parseDevicePlatform(headerString(req.headers['x-platform'])),
+      appVersion: headerString(req.headers['x-app-version']),
+    });
+    return sendSuccess(res, result, 'Batch events recorded', 201);
   }),
 
   adminRecalculateTrending: catchAsync(async (req: Request, res: Response) => {

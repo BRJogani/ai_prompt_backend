@@ -15,17 +15,18 @@ import { renderAdminUsers } from './views/adminUsers.js';
 import { renderPromptEditor } from './views/promptEditor.js';
 import { renderPurchases } from './views/purchases.js';
 import { renderNotifications } from './views/notifications.js';
+import { renderAppUsers } from './views/appUsers.js';
 
 const ROLE_VIEWS = {
   SUPER_ADMIN: null, // All views allowed
   CONTENT_ADMIN: new Set([
-    'dashboard', 'prompts', 'top-pinned', 'prompt-editor', 'categories', 'ai-tools', 'notifications', 'reports', 'audit-logs',
+    'dashboard', 'prompts', 'top-pinned', 'prompt-editor', 'categories', 'ai-tools', 'app-users', 'notifications', 'reports', 'audit-logs',
   ]),
   EDITOR: new Set([
     'prompts', 'prompt-editor', 'categories', 'ai-tools',
   ]),
   ANALYTICS: new Set([
-    'dashboard', 'notifications', 'reports', 'audit-logs',
+    'dashboard', 'app-users', 'notifications', 'reports', 'audit-logs',
   ]),
 };
 
@@ -229,6 +230,10 @@ class AdminApp {
                 <i data-lucide="bell-ring" style="width: 18px; height: 18px;"></i>
                 <span class="nav-label">Notifications</span>
               </a>
+              <a class="nav-item ${this.currentView === 'app-users' ? 'active' : ''}" data-view="app-users" data-tooltip="App Users" title="App Users">
+                <i data-lucide="smartphone" style="width: 18px; height: 18px;"></i>
+                <span class="nav-label">App Users</span>
+              </a>
             </div>
 
             <div class="nav-group" data-group="system">
@@ -409,17 +414,6 @@ class AdminApp {
     // Fetch pending reports count to populate badge
     this.refreshPendingReportsBadge();
 
-    // Bind API Docs link to include current session token
-    const apiDocsLink = this.root.querySelector('#top-nav-api-docs');
-    if (apiDocsLink) {
-      apiDocsLink.addEventListener('click', () => {
-        const token = localStorage.getItem('admin_token');
-        if (token) {
-          apiDocsLink.href = `/api/docs?token=${encodeURIComponent(token)}`;
-        }
-      });
-    }
-
     // Render initial view
     this.renderMainContent(this.currentOptions);
   }
@@ -468,6 +462,10 @@ class AdminApp {
       window.removeEventListener('scroll', window.__promptsScrollHandler);
       window.__promptsScrollHandler = null;
     }
+    if (window.__appUsersScrollHandler) {
+      window.removeEventListener('scroll', window.__appUsersScrollHandler);
+      window.__appUsersScrollHandler = null;
+    }
 
     switch (this.currentView) {
       case 'dashboard':
@@ -499,6 +497,9 @@ class AdminApp {
         break;
       case 'notifications':
         renderNotifications(container, this);
+        break;
+      case 'app-users':
+        renderAppUsers(container, this);
         break;
       case 'reports':
         renderReports(container, this);

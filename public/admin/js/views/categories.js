@@ -11,6 +11,7 @@ const state = {
   featured: '',
   viewMode: localStorage.getItem('categories_view_mode') || 'grid',
   gridCols: parseInt(localStorage.getItem('categories_grid_cols') || '6', 10),
+  isReordering: false,
 };
 
 export async function renderCategories(container, options = {}) {
@@ -88,15 +89,16 @@ export async function renderCategories(container, options = {}) {
           <table class="data-table" style="margin: 0;">
             <thead>
               <tr>
+                <th style="width: 64px;">Order</th>
                 <th style="width: 60px;">Image</th>
                 <th>Category</th>
                 <th>Featured</th>
                 <th>Status</th>
-                <th style="text-align: right; width: 120px;">Actions</th>
+                <th style="text-align: right; width: 190px;">Actions</th>
               </tr>
             </thead>
             <tbody id="categories-table-body">
-              <tr><td colspan="5" style="text-align: center; padding: 40px; color: var(--text-muted);">Loading categories...</td></tr>
+              <tr><td colspan="6" style="text-align: center; padding: 40px; color: var(--text-muted);">Loading categories...</td></tr>
             </tbody>
           </table>
         </div>
@@ -198,6 +200,10 @@ function getFilteredCategories() {
   });
 }
 
+function isReorderEnabled() {
+  return !state.search && !state.status && !state.featured;
+}
+
 function renderCategoryViews(container) {
   const gridContainer = container.querySelector('#categories-grid-container');
   const tbody = container.querySelector('#categories-table-body');
@@ -205,43 +211,49 @@ function renderCategoryViews(container) {
   if (!gridContainer || !tbody) return;
 
   const filtered = getFilteredCategories();
+  const canReorder = isReorderEnabled();
+
   if (countLabel) {
-    countLabel.textContent = `${filtered.length} ${filtered.length === 1 ? 'category' : 'categories'}${filtered.length !== state.categories.length ? ` (of ${state.categories.length})` : ''}`;
+    const baseText = `${filtered.length} ${filtered.length === 1 ? 'category' : 'categories'}${filtered.length !== state.categories.length ? ` (of ${state.categories.length})` : ''}`;
+    countLabel.innerHTML = canReorder
+      ? `${baseText} &bull; <span style="color: var(--accent-cyan);">Drag cards/rows or use ◀ ▶ arrows to arrange order</span>`
+      : `${baseText} &bull; <span style="color: #fbbf24;">Clear search/filters to arrange order</span>`;
   }
 
   if (!filtered.length) {
     const emptyMsg = state.categories.length ? 'No categories match your filters.' : 'No categories yet.';
     gridContainer.innerHTML = `<div style="text-align: center; padding: 48px; color: var(--text-muted); grid-column: 1 / -1;">${emptyMsg}</div>`;
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 48px; color: var(--text-muted);">${emptyMsg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 48px; color: var(--text-muted);">${emptyMsg}</td></tr>`;
     return;
   }
 
-  gridContainer.innerHTML = filtered.map((c) => renderCategoryGridCardHtml(c)).join('');
-  tbody.innerHTML = filtered.map((c) => renderCategoryRowHtml(c)).join('');
+  gridContainer.innerHTML = filtered.map((c, idx) => renderCategoryGridCardHtml(c, idx, filtered.length, canReorder)).join('');
+  tbody.innerHTML = filtered.map((c, idx) => renderCategoryRowHtml(c, idx, filtered.length, canReorder)).join('');
 
   if (window.lucide) window.lucide.createIcons();
   bindCategoryItemEvents(container);
 }
 
-function renderCategoryGridCardHtml(c) {
+function renderCategoryGridCardHtml(c, idx, total, canReorder) {
   const imgUrl = c.coverImageUrl || c.iconUrl;
   const safeName = escapeHtml(c.name || '');
   const initial = escapeHtml((c.name || 'C')[0].toUpperCase());
   const isActive = c.status === 'ACTIVE';
 
   return `
-    <div class="prompt-grid-item" data-id="${c.id}">
+    <div class="prompt-grid-item cat-reorder-card" draggable="${canReorder}" data-id="${c.id}" style="${canReorder ? 'cursor: grab;' : ''}">
       <div class="prompt-grid-thumb">
         ${
           imgUrl
             ? `<img src="${escapeHtml(imgUrl)}" class="cat-image-click" alt="${safeName}" data-full-url="${escapeHtml(imgUrl)}" data-title="${safeName}" style="cursor: pointer;" />`
             : `<div class="cat-avatar-initial" style="width: 100%; height: 100%; font-size: 2.2rem; border-radius: 0; border: none; background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(6, 182, 212, 0.22)); color: #a5b4fc; display: flex; align-items: center; justify-content: center; font-weight: 800;">${initial}</div>`
         }
-        ${c.isFeatured ? `
-          <div style="position: absolute; top: 8px; left: 8px;">
+        <div style="position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;">
+          <span style="background: #f59e0b; color: #000; font-size: 0.7rem; font-weight: 800; padding: 2px 7px; border-radius: 6px;">#${idx + 1}</span>
+          ${c.isFeatured ? `
             <span class="badge" style="background: rgba(168, 85, 247, 0.9); color: #fff; font-size: 0.68rem; padding: 2px 7px;">★ Featured</span>
-          </div>
-        ` : ''}
+          ` : ''}
+        </div>
         <div style="position: absolute; top: 8px; right: 8px; background: rgba(10, 15, 29, 0.72); backdrop-filter: blur(6px); padding: 4px 6px; border-radius: 20px; display: flex; align-items: center;">
           <label class="switch switch-sm" title="${isActive ? 'Active (click to disable)' : 'Inactive (click to enable)'}">
             <input type="checkbox" class="cat-status-toggle" data-id="${c.id}" ${isActive ? 'checked' : ''} />
@@ -253,19 +265,27 @@ function renderCategoryGridCardHtml(c) {
       <div class="prompt-grid-body">
         <div>
           <div style="font-weight: 700; font-size: 0.95rem; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${safeName}</div>
-          <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">/${escapeHtml(c.slug)}</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px;">
+            <span style="font-size: 0.74rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">/${escapeHtml(c.slug)}</span>
+            <span class="badge ${c.isFeatured ? 'badge-purple' : 'badge-neutral'}" style="font-size: 0.66rem; padding: 2px 6px; flex-shrink: 0;">
+              ${c._count?.prompts !== undefined ? `${c._count.prompts} prompts` : (c.isFeatured ? 'Featured' : 'Standard')}
+            </span>
+          </div>
           ${c.description ? `<div style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(c.description)}</div>` : ''}
         </div>
 
-        <div class="prompt-grid-footer">
-          <span class="badge ${c.isFeatured ? 'badge-purple' : 'badge-neutral'}" style="font-size: 0.7rem;">
-            ${c._count?.prompts !== undefined ? `${c._count.prompts} prompts` : (c.isFeatured ? 'Featured' : 'Standard')}
-          </span>
-          <div style="display: inline-flex; gap: 6px;">
-            <button class="btn btn-secondary btn-sm edit-cat-btn" data-id="${c.id}" title="Edit" style="padding: 4px 8px;">
+        <div class="prompt-grid-footer" style="flex-wrap: wrap; gap: 6px;">
+          <div style="display: inline-flex; gap: 4px; align-items: center;">
+            ${canReorder ? `
+              <button class="btn-icon reorder-cat-btn" data-id="${c.id}" data-dir="prev" ${idx === 0 ? 'disabled' : ''} style="width: 26px; height: 26px; font-size: 0.72rem;" title="Move earlier">◀</button>
+              <button class="btn-icon reorder-cat-btn" data-id="${c.id}" data-dir="next" ${idx === total - 1 ? 'disabled' : ''} style="width: 26px; height: 26px; font-size: 0.72rem;" title="Move later">▶</button>
+            ` : ''}
+          </div>
+          <div style="display: inline-flex; gap: 6px; align-items: center; margin-left: auto;">
+            <button class="btn-icon edit-cat-btn" data-id="${c.id}" title="Edit" style="width: 28px; height: 28px;">
               <i data-lucide="edit-3" style="width: 14px; height: 14px;"></i>
             </button>
-            <button class="btn btn-danger btn-sm delete-cat-btn" data-id="${c.id}" title="Delete" style="padding: 4px 8px;">
+            <button class="btn-icon delete-cat-btn" data-id="${c.id}" title="Delete" style="width: 28px; height: 28px; color: #f87171; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.12);">
               <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
             </button>
           </div>
@@ -275,7 +295,7 @@ function renderCategoryGridCardHtml(c) {
   `;
 }
 
-function renderCategoryRowHtml(c) {
+function renderCategoryRowHtml(c, idx, total, canReorder) {
   const imgUrl = c.coverImageUrl || c.iconUrl;
   const safeName = escapeHtml(c.name || '');
   const initial = escapeHtml((c.name || 'C')[0].toUpperCase());
@@ -286,7 +306,10 @@ function renderCategoryRowHtml(c) {
     : `<div class="cat-avatar-initial" style="width: 44px; height: 44px; aspect-ratio: 1/1; border-radius: 10px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(6, 182, 212, 0.2)); border: 1px solid rgba(99, 102, 241, 0.3); display: flex; align-items: center; justify-content: center; color: #818cf8; font-weight: 700; font-size: 1.05rem;">${initial}</div>`;
 
   return `
-    <tr>
+    <tr class="cat-reorder-row" draggable="${canReorder}" data-id="${c.id}" style="${canReorder ? 'cursor: grab;' : ''}">
+      <td>
+        <span style="background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.76rem; font-weight: 800; padding: 2px 8px; border-radius: 6px;">#${idx + 1}</span>
+      </td>
       <td>${imageHtml}</td>
       <td>
         <div style="font-weight: 600; color: var(--text-primary); font-size: 0.94rem;">${safeName}</div>
@@ -304,7 +327,11 @@ function renderCategoryRowHtml(c) {
         </label>
       </td>
       <td style="text-align: right;">
-        <div style="display: inline-flex; gap: 6px;">
+        <div style="display: inline-flex; gap: 6px; align-items: center;">
+          ${canReorder ? `
+            <button class="btn-icon reorder-cat-btn" data-id="${c.id}" data-dir="prev" ${idx === 0 ? 'disabled' : ''} style="width: 26px; height: 26px;" title="Move up">▲</button>
+            <button class="btn-icon reorder-cat-btn" data-id="${c.id}" data-dir="next" ${idx === total - 1 ? 'disabled' : ''} style="width: 26px; height: 26px;" title="Move down">▼</button>
+          ` : ''}
           <button class="btn btn-secondary btn-sm edit-cat-btn" data-id="${c.id}" title="Edit">
             <i data-lucide="edit-3" style="width: 14px; height: 14px;"></i>
           </button>
@@ -381,6 +408,70 @@ function bindCategoryItemEvents(container) {
       });
     };
   });
+
+  if (isReorderEnabled()) {
+    const saveOrder = async (nextCategories) => {
+      if (state.isReordering) return;
+      const previous = [...state.categories];
+      state.isReordering = true;
+      state.categories = nextCategories;
+      renderCategoryViews(container);
+
+      try {
+        await api.reorderCategories(nextCategories.map((c) => c.id));
+        toast.success('Category order updated');
+      } catch (err) {
+        state.categories = previous;
+        renderCategoryViews(container);
+        toast.error(err.message || 'Failed to reorder categories');
+      } finally {
+        state.isReordering = false;
+      }
+    };
+
+    container.querySelectorAll('.reorder-cat-btn').forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-id');
+        const dir = btn.getAttribute('data-dir');
+        const currIdx = state.categories.findIndex((c) => c.id === id);
+        const targetIdx = dir === 'prev' ? currIdx - 1 : currIdx + 1;
+        if (currIdx === -1 || targetIdx < 0 || targetIdx >= state.categories.length) return;
+        const nextList = [...state.categories];
+        [nextList[currIdx], nextList[targetIdx]] = [nextList[targetIdx], nextList[currIdx]];
+        await saveOrder(nextList);
+      };
+    });
+
+    let dragSourceId = null;
+    container.querySelectorAll('.cat-reorder-card, .cat-reorder-row').forEach((el) => {
+      el.addEventListener('dragstart', (e) => {
+        dragSourceId = el.getAttribute('data-id');
+        el.style.opacity = '0.5';
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', dragSourceId || '');
+        }
+      });
+      el.addEventListener('dragend', () => {
+        el.style.opacity = '1';
+        dragSourceId = null;
+      });
+      el.addEventListener('dragover', (e) => e.preventDefault());
+      el.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const targetId = el.getAttribute('data-id');
+        if (!dragSourceId || !targetId || dragSourceId === targetId) return;
+        const from = state.categories.findIndex((c) => c.id === dragSourceId);
+        const to = state.categories.findIndex((c) => c.id === targetId);
+        if (from === -1 || to === -1) return;
+        const nextList = [...state.categories];
+        const [moved] = nextList.splice(from, 1);
+        nextList.splice(to, 0, moved);
+        await saveOrder(nextList);
+      });
+    });
+  }
 }
 
 function openCategoryDrawer(cat, mainContainer) {

@@ -5,7 +5,7 @@ import { authenticate } from '@middleware/authenticate';
 import { authorize } from '@middleware/authorize';
 import { validate } from '@middleware/validate';
 import { strictRateLimiter } from '@middleware/rateLimiter';
-import { trackEventSchema } from '@validators/analytics.validator';
+import { trackBatchEventsSchema, trackEventSchema } from '@validators/analytics.validator';
 import { CONTENT_MANAGE_ROLES } from '@constants/roles';
 
 /** Mounted at /api/v1/analytics. Stricter rate limit (Section 44) to deter fake event spam. */
@@ -16,6 +16,13 @@ publicAnalyticsRouter.post(
   resolveDeviceUser,
   validate(trackEventSchema),
   analyticsController.track,
+);
+publicAnalyticsRouter.post(
+  '/batch',
+  strictRateLimiter,
+  resolveDeviceUser,
+  validate(trackBatchEventsSchema),
+  analyticsController.trackBatch,
 );
 
 /** Mounted at /api/v1/admin/analytics. Dashboard/reporting endpoints land in Phase 9. */

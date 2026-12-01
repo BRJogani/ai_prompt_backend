@@ -221,6 +221,15 @@ describe('Push Notifications & Retention Statistics', () => {
     expect(statsRes.body.data.opens.totalOpens).toBe(1);
     expect(statsRes.body.data.opens.uniqueOpeners).toBe(1);
     expect(statsRes.body.data.opens.openRate).toBe('100%');
+
+    const campStatsRes = await request(app)
+      .get(`/api/v1/admin/notifications/campaigns/${campaignId}/stats`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(campStatsRes.status).toBe(200);
+    expect(campStatsRes.body.data.totalOpens).toBe(1);
+    expect(campStatsRes.body.data.uniqueOpeners).toBe(1);
+    expect(campStatsRes.body.data.openRate).toBe('100%');
+    expect(campStatsRes.body.data.platformBreakdown.ANDROID).toBe(1);
   });
 
   it('schedules a future campaign without sending immediately', async () => {

@@ -22,6 +22,11 @@ export const categoryController = {
     return sendSuccess(res, category, 'Category status updated');
   }),
 
+  reorder: catchAsync(async (req: Request, res: Response) => {
+    const orderedIds = await categoryService.reorder(req.body.orderedIds, req.admin!.id, req.ip);
+    return sendSuccess(res, { orderedIds }, 'Categories reordered');
+  }),
+
   remove: catchAsync(async (req: Request, res: Response) => {
     await categoryService.remove(req.params.id, req.admin!.id, req.ip);
     return sendSuccess(res, null, 'Category deleted');

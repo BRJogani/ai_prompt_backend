@@ -10,6 +10,7 @@ import {
   NotificationStatsQuery,
   RecordNotificationOpenInput,
   RegisterTokenInput,
+  SyncNotificationStatusInput,
   UnregisterTokenInput,
 } from '@validators/notification.validator';
 
@@ -25,6 +26,12 @@ export const publicNotificationController = {
     const body = req.body as UnregisterTokenInput;
     await notificationService.unregisterToken(req.deviceUser!.id, body?.fcmToken);
     return sendSuccess(res, { unregistered: true }, 'Notification token deactivated');
+  }),
+
+  syncStatus: catchAsync(async (req: Request, res: Response) => {
+    const body = req.body as SyncNotificationStatusInput;
+    const result = await notificationService.syncNotificationStatus(req.deviceUser!.id, body.enabled);
+    return sendSuccess(res, result, 'Notification preference updated');
   }),
 
   recordOpen: catchAsync(async (req: Request, res: Response) => {
@@ -73,6 +80,12 @@ export const adminNotificationController = {
   sendCampaign: catchAsync(async (req: Request, res: Response) => {
     const campaign = await notificationService.dispatchCampaign(req.params.id, req.admin!.id, req.ip);
     return sendSuccess(res, campaign, 'Notification campaign sent');
+  }),
+
+  getCampaignStats: catchAsync(async (req: Request, res: Response) => {
+    const tzOffset = Number(req.query.tzOffset ?? 0) || 0;
+    const data = await notificationService.getCampaignStats(req.params.id, tzOffset);
+    return sendSuccess(res, data, 'Notification campaign statistics');
   }),
 
   deleteCampaign: catchAsync(async (req: Request, res: Response) => {

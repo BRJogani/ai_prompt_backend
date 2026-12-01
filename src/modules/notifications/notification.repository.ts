@@ -47,12 +47,42 @@ export const notificationRepository = {
     });
   },
 
-  deactivateTokensByValue(tokens: string[]) {
-    if (!tokens.length) return Promise.resolve({ count: 0 });
-    return prisma.notificationToken.updateMany({
+  async deactivateTokensByValue(tokens: string[]) {
+    if (!tokens.length) return { count: 0 };
+    const matchedRows = await prisma.notificationToken.findMany({
+      where: { fcmToken: { in: tokens } },
+      select: { userId: true },
+    });
+
+    const result = await prisma.notificationToken.updateMany({
       where: { fcmToken: { in: tokens } },
       data: { isActive: false },
     });
+
+    const affectedUserIds = Array.from(new Set(matchedRows.map((r) => r.userId).filter(Boolean)));
+    if (affectedUserIds.length > 0 && typeof prisma.user?.updateMany === 'function') {
+      const remainingActive = await prisma.notificationToken.findMany({
+        where: { userId: { in: affectedUserIds }, isActive: true },
+        select: { userId: true },
+      });
+      const stillActiveSet = new Set(remainingActive.map((r) => r.userId));
+      const likelyUninstalledIds = affectedUserIds.filter((uid) => !stillActiveSet.has(uid));
+
+      if (likelyUninstalledIds.length > 0) {
+        await prisma.user
+          .updateMany({
+            where: { id: { in: likelyUninstalledIds } },
+            data: {
+              isUninstalled: true,
+              uninstalledAt: new Date(),
+              notificationsEnabled: false,
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return result;
   },
 
   async getSegmentTargets(segment: NotificationSegment) {

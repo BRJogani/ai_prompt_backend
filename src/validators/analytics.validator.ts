@@ -14,6 +14,9 @@ const eventTypeEnum = z.enum([
   'SEARCH',
   'AI_TOOL_CLICK',
   'NOTIFICATION_OPEN',
+  'AD_NATIVE_IMPRESSION',
+  'AD_INTERSTITIAL_IMPRESSION',
+  'AD_REWARDED_IMPRESSION',
 ]);
 
 export const trackEventSchema = z.object({
@@ -26,3 +29,9 @@ export const trackEventSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 export type TrackEventInput = z.infer<typeof trackEventSchema>;
+
+export const trackBatchEventsSchema = z.object({
+  events: z.array(trackEventSchema).min(1).max(200),
+  sentAt: z.string().optional(),
+});
+export type TrackBatchEventsInput = z.infer<typeof trackBatchEventsSchema>;

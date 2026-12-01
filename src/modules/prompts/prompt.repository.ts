@@ -56,7 +56,7 @@ export type PromptSortOption = 'latest' | 'trending' | 'popular' | 'most_viewed'
 function resolveOrderBy(sort: PromptSortOption): Prisma.PromptOrderByWithRelationInput[] {
   switch (sort) {
     case 'trending':
-      return [{ trendingScore: 'desc' }, { publishedAt: 'desc' }];
+      return [{ isTrending: 'desc' }, { trendingScore: 'desc' }, { publishedAt: 'desc' }];
     case 'popular':
     case 'most_viewed':
       return [{ viewCount: 'desc' }, { publishedAt: 'desc' }];

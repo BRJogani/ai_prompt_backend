@@ -72,6 +72,9 @@ enum AnalyticsEventType {
   SEARCH
   AI_TOOL_CLICK
   NOTIFICATION_OPEN
+  AD_NATIVE_IMPRESSION
+  AD_INTERSTITIAL_IMPRESSION
+  AD_REWARDED_IMPRESSION
 }
 
 /// Target audience segments for push notification retention campaigns.
@@ -169,9 +172,16 @@ model User {
   osVersion        String?        @map("os_version")
   country          String?
   language         String?
-  isPremium        Boolean        @default(false) @map("is_premium")
-  premiumExpiresAt DateTime?      @map("premium_expires_at")
-  firstSeenAt      DateTime       @default(now()) @map("first_seen_at")
+  isPremium            Boolean        @default(false) @map("is_premium")
+  premiumExpiresAt     DateTime?      @map("premium_expires_at")
+  notificationsEnabled Boolean        @default(false) @map("notifications_enabled")
+  isUninstalled        Boolean        @default(false) @map("is_uninstalled")
+  uninstalledAt        DateTime?      @map("uninstalled_at")
+  nativeAdCount        Int            @default(0) @map("native_ad_count")
+  interstitialAdCount  Int            @default(0) @map("interstitial_ad_count")
+  rewardedAdCount      Int            @default(0) @map("rewarded_ad_count")
+  promptViewCount      Int            @default(0) @map("prompt_view_count")
+  firstSeenAt          DateTime       @default(now()) @map("first_seen_at")
   lastActiveAt     DateTime       @default(now()) @map("last_active_at")
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")

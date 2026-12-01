@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { catchAsync } from '@utils/catchAsync';
 import { sendSuccess, buildPaginationMeta } from '@utils/ApiResponse';
+import { AuthorizationError } from '@utils/ApiError';
+import { isProduction } from '@config/env';
 import { purchaseService } from './purchase.service';
 import { AdminPurchaseQuery, RecordPurchaseInput } from '@validators/purchase.validator';
 
@@ -18,8 +20,11 @@ export const purchaseController = {
     return sendSuccess(res, status, 'User purchase status');
   }),
 
-  // Test / Mobile client: resets current device user's premium status and clears mock orders
+  // Test / Dev client only: resets current device user's premium status and clears mock orders
   resetStatus: catchAsync(async (req: Request, res: Response) => {
+    if (isProduction) {
+      throw new AuthorizationError('Purchase reset is disabled in production');
+    }
     const result = await purchaseService.resetUserPurchaseStatus(req.deviceUser!.id);
     return sendSuccess(res, result, 'User purchase status reset');
   }),

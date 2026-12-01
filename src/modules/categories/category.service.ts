@@ -102,6 +102,21 @@ export const categoryService = {
     return updated;
   },
 
+  async reorder(orderedIds: string[], adminId: string, ipAddress?: string) {
+    const uniqueIds = Array.from(new Set(orderedIds));
+    await categoryRepository.reorder(uniqueIds);
+
+    await recordAuditLog({
+      adminId,
+      action: AUDIT_ACTIONS.UPDATE_CATEGORY,
+      entityType: 'Category',
+      metadata: { reorderedCount: uniqueIds.length, orderedIds: uniqueIds },
+      ipAddress,
+    });
+
+    return uniqueIds;
+  },
+
   async remove(id: string, adminId: string, ipAddress?: string) {
     const existing = await categoryRepository.findById(id);
     if (!existing) throw new NotFoundError('Category not found');

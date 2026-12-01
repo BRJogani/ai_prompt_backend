@@ -53,7 +53,26 @@ export const categoryRepository = {
   },
 
   listAllActive() {
-    return prisma.category.findMany({ where: { status: 'ACTIVE' }, orderBy: { sortOrder: 'asc' } });
+    return prisma.category.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+  },
+
+  async reorder(orderedIds: string[]) {
+    const batchSize = 10;
+    for (let i = 0; i < orderedIds.length; i += batchSize) {
+      const chunk = orderedIds.slice(i, i + batchSize);
+      await Promise.all(
+        chunk.map((id, offset) =>
+          prisma.category.update({
+            where: { id },
+            data: { sortOrder: i + offset },
+          }),
+        ),
+      );
+    }
+    return orderedIds;
   },
 };
 

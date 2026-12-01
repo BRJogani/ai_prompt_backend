@@ -9,6 +9,7 @@ import {
   updateCategorySchema,
   categoryStatusSchema,
   categoryListQuerySchema,
+  reorderCategoriesSchema,
 } from '@validators/category.validator';
 import { idParamSchema, paginationQuerySchema } from '@validators/common.validator';
 
@@ -44,6 +45,12 @@ adminCategoryRouter.post(
   authorize(...CONTENT_WRITE_ROLES),
   uploadMedia,
   categoryController.uploadDirectImage,
+);
+adminCategoryRouter.put(
+  '/reorder',
+  authorize(...CONTENT_WRITE_ROLES),
+  validate(reorderCategoriesSchema),
+  categoryController.reorder,
 );
 adminCategoryRouter.post(
   '/:id/image',

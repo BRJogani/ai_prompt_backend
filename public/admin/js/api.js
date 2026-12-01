@@ -9,13 +9,14 @@ export const authState = {
     return localStorage.getItem('admin_token');
   },
   set token(val) {
+    const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
     if (val) {
       localStorage.setItem('admin_token', val);
       // 1 year persistence (31536000 seconds)
-      document.cookie = `admin_token=${encodeURIComponent(val)}; path=/; max-age=31536000; SameSite=Lax`;
+      document.cookie = `admin_token=${encodeURIComponent(val)}; path=/; max-age=31536000; SameSite=Lax${secureAttr}`;
     } else {
       localStorage.removeItem('admin_token');
-      document.cookie = 'admin_token=; path=/; max-age=0; SameSite=Lax';
+      document.cookie = `admin_token=; path=/; max-age=0; SameSite=Lax${secureAttr}`;
     }
   },
   get admin() {
@@ -30,10 +31,11 @@ export const authState = {
     else localStorage.removeItem('admin_profile');
   },
   clear() {
+    const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
     localStorage.removeItem('admin_token');
     localStorage.removeItem('admin_refresh_token');
     localStorage.removeItem('admin_profile');
-    document.cookie = 'admin_token=; path=/; max-age=0; SameSite=Lax';
+    document.cookie = `admin_token=; path=/; max-age=0; SameSite=Lax${secureAttr}`;
   },
 };
 
@@ -245,6 +247,8 @@ export const api = {
     const q = new URLSearchParams(params).toString();
     return apiRequest(`/admin/notifications/campaigns?${q}`);
   },
+  getNotificationCampaignStats: (id) =>
+    apiRequest(`/admin/notifications/campaigns/${id}/stats?tzOffset=${-new Date().getTimezoneOffset()}`),
   createNotificationCampaign: (data) =>
     apiRequest('/admin/notifications/campaigns', { method: 'POST', body: JSON.stringify(data) }),
   sendNotificationCampaign: (id) =>
@@ -288,9 +292,13 @@ export const api = {
   reorderTopPinnedPrompts: (pinnedIds) => apiRequest('/admin/prompts/top-pinned/reorder', { method: 'PUT', body: JSON.stringify({ pinnedIds }) }),
 
   // Categories
-  getCategories: () => apiRequest('/admin/categories'),
+  getCategories: (params = { limit: 100 }) => {
+    const q = new URLSearchParams(params).toString();
+    return apiRequest(`/admin/categories${q ? `?${q}` : ''}`);
+  },
   createCategory: (data) => apiRequest('/admin/categories', { method: 'POST', body: JSON.stringify(data) }),
   updateCategory: (id, data) => apiRequest(`/admin/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  reorderCategories: (orderedIds) => apiRequest('/admin/categories/reorder', { method: 'PUT', body: JSON.stringify({ orderedIds }) }),
   deleteCategory: (id) => apiRequest(`/admin/categories/${id}`, { method: 'DELETE' }),
   uploadCategoryImage: (categoryId, file) => {
     const formData = new FormData();
@@ -365,6 +373,12 @@ export const api = {
   },
   getPurchaseStats: () => apiRequest('/admin/purchases/stats'),
   getPurchaseProducts: () => apiRequest('/purchases/products'),
+
+  // App Users (Devices)
+  getAppUsers: (params = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiRequest(`/admin/users${q ? `?${q}` : ''}`);
+  },
 
   // Health
   getHealth: () => apiRequest('/health'),

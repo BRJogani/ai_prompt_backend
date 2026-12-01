@@ -77,12 +77,7 @@ export function createApp(): Application {
     const authHeader = req.headers.authorization;
     let token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
 
-    // 2. Check query parameter ?token=...
-    if (!token && typeof req.query.token === 'string') {
-      token = req.query.token.trim();
-    }
-
-    // 3. Check admin_token cookie
+    // 2. Check admin_token cookie (avoids leaking JWT in URL query strings)
     if (!token && req.headers.cookie) {
       const match = req.headers.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
       if (match) {

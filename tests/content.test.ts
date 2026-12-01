@@ -58,9 +58,18 @@ jest.mock('@config/database', () => ({
         if (where.slug) return Promise.resolve(categories.get(`slug:${where.slug}`) ?? null);
         return Promise.resolve(null);
       }),
-      findMany: jest.fn(() =>
-        Promise.resolve([...categories.values()].filter((c, i, arr) => arr.indexOf(c) === i && c.status === 'ACTIVE')),
-      ),
+      findMany: jest.fn(({ orderBy }: any = {}) => {
+        const unique = [...categories.values()].filter((c, i, arr) => arr.indexOf(c) === i && c.status === 'ACTIVE');
+        if (orderBy) {
+          unique.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+        }
+        return Promise.resolve(unique);
+      }),
+      update: jest.fn(({ where, data }: any) => {
+        const cat = categories.get(where.id);
+        if (cat) Object.assign(cat, data);
+        return Promise.resolve(cat);
+      }),
       count: jest.fn(() => Promise.resolve(0)),
     },
     prompt: {
@@ -135,5 +144,26 @@ describe('GET /api/v1/categories (public)', () => {
     const res = await request(app).get('/api/v1/categories');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.data)).toBe(true);
+  });
+});
+
+describe('PUT /api/v1/admin/categories/reorder', () => {
+  it('reorders categories and persists sortOrder', async () => {
+    const second = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ name: 'Anime Art' });
+    const firstId = 'cat_1';
+    const secondId = second.body.data.id;
+
+    const reorderRes = await request(app)
+      .put('/api/v1/admin/categories/reorder')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ orderedIds: [secondId, firstId] });
+
+    expect(reorderRes.status).toBe(200);
+    expect(reorderRes.body.data.orderedIds).toEqual([secondId, firstId]);
+    expect(categories.get(secondId).sortOrder).toBe(0);
+    expect(categories.get(firstId).sortOrder).toBe(1);
   });
 });

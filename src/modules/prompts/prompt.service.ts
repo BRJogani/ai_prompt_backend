@@ -8,6 +8,7 @@ import { slugify } from '@utils/slug';
 import { NotFoundError, ValidationError } from '@utils/ApiError';
 import { recordAuditLog } from '@services/audit.service';
 import { AUDIT_ACTIONS } from '@constants/adminActions';
+import { computeTrendingScore } from '@jobs/recalculateTrending.job';
 
 interface PromptInput {
   title?: string;
@@ -230,9 +231,18 @@ export const promptService = {
       throw new ValidationError('Cannot publish a prompt with no media attached. Upload at least one image or video first.');
     }
 
+    const publishedAt = existing.publishedAt ?? new Date();
     const updated = await promptRepository.update(id, {
       status: 'PUBLISHED',
-      publishedAt: existing.publishedAt ?? new Date(),
+      publishedAt,
+      trendingScore: computeTrendingScore({
+        viewCount: existing.viewCount ?? 0,
+        favoriteCount: existing.favoriteCount ?? 0,
+        copyCount: existing.copyCount ?? 0,
+        shareCount: existing.shareCount ?? 0,
+        publishedAt,
+        isTrending: existing.isTrending,
+      }),
     });
 
     await recordAuditLog({
@@ -302,7 +312,19 @@ export const promptService = {
     const existing = await promptRepository.findById(id);
     if (!existing) throw new NotFoundError('Prompt not found');
 
-    const updated = await promptRepository.update(id, flags);
+    const updateData: Record<string, unknown> = { ...flags };
+    if (flags.isTrending !== undefined && existing.publishedAt) {
+      updateData.trendingScore = computeTrendingScore({
+        viewCount: existing.viewCount ?? 0,
+        favoriteCount: existing.favoriteCount ?? 0,
+        copyCount: existing.copyCount ?? 0,
+        shareCount: existing.shareCount ?? 0,
+        publishedAt: existing.publishedAt,
+        isTrending: flags.isTrending,
+      });
+    }
+
+    const updated = await promptRepository.update(id, updateData);
 
     await recordAuditLog({
       adminId,
