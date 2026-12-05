@@ -20,25 +20,46 @@ const state = {
   isPremium: '',
   isFeatured: '',
   isTrending: '',
+  sortBy: 'recent',
   viewMode: localStorage.getItem('prompts_view_mode') || 'grid',
   gridCols: parseInt(localStorage.getItem('prompts_grid_cols') || '6', 10),
+  activeMasonryCols: 0,
+  colHeights: [],
   isLoadingMore: false,
   hasMore: true,
 };
+
+function getEffectiveMasonryCols() {
+  const w = window.innerWidth;
+  const target = state.gridCols || 6;
+  if (w <= 550) return Math.min(target, 2);
+  if (w <= 820) return Math.min(target, 3);
+  if (w <= 1200) return Math.min(target, 4);
+  return target;
+}
+
+function getMediaAspectRatio(mediaObj) {
+  const w = Number(mediaObj?.width);
+  const h = Number(mediaObj?.height);
+  if (w > 0 && h > 0) {
+    return { w, h, ratioHPerW: h / w };
+  }
+  return { w: 3, h: 4, ratioHPerW: 4 / 3 };
+}
 
 function canManagePrompts() {
   const role = authState.admin?.role || '';
   return role === 'SUPER_ADMIN' || role === 'CONTENT_ADMIN';
 }
 
-function getUncroppedImageUrl(m) {
+function getUncroppedImageUrl(m, width = 1600) {
   if (!m) return 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';
   if (typeof m === 'string') {
-    return m.replace(/\/c_thumb,g_auto[^\/]*\//, '/c_limit,w_1600/');
+    return m.replace(/\/c_thumb,g_auto[^\/]*\//, `/c_limit,w_${width}/`);
   }
   const url = m.mediaUrl || m.secureUrl || m.thumbnailUrl || '';
   if (url) {
-    return url.replace(/\/c_thumb,g_auto[^\/]*\//, '/c_limit,w_1600/');
+    return url.replace(/\/c_thumb,g_auto[^\/]*\//, `/c_limit,w_${width}/`);
   }
   return 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';
 }
@@ -53,12 +74,20 @@ export async function renderPrompts(container, router, options = {}) {
     state.isPremium = '';
     state.isFeatured = '';
     state.isTrending = '';
+    state.sortBy = 'recent';
     state.selectedIds.clear();
   }
 
   const canManage = canManagePrompts();
   const hasActiveFilters = Boolean(
-    state.categoryId || state.aiToolId || state.contentType || state.status || state.isPremium !== '' || state.isFeatured !== '' || state.isTrending !== ''
+    state.categoryId ||
+      state.aiToolId ||
+      state.contentType ||
+      state.status ||
+      state.isPremium !== '' ||
+      state.isFeatured !== '' ||
+      state.isTrending !== '' ||
+      state.sortBy !== 'recent'
   );
 
   container.innerHTML = `
@@ -93,7 +122,7 @@ export async function renderPrompts(container, router, options = {}) {
             <div id="grid-columns-control" style="${state.viewMode === 'grid' ? 'display: inline-flex;' : 'display: none;'} align-items: center; gap: 6px;">
               <span style="font-size: 0.78rem; color: var(--text-muted);">Cols:</span>
               <select id="grid-columns-select" class="input-select" style="padding: 4px 8px; font-size: 0.8rem; height: 32px; width: auto;">
-                ${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${state.gridCols === n ? 'selected' : ''}>${n}</option>`).join('')}
+                ${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${state.gridCols === n ? 'selected' : ''}>${n}</option>`).join('')}
               </select>
             </div>
 
@@ -109,6 +138,11 @@ export async function renderPrompts(container, router, options = {}) {
         </div>
 
         <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <select id="filter-sort" class="input-select" style="width: auto; min-width: 170px;" title="Sort & Live Feed Mode">
+            <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>Recent Prompts (Date ↓)</option>
+            <option value="live" ${state.sortBy === 'live' ? 'selected' : ''}>Live Prompts (App Order)</option>
+          </select>
+
           <select id="filter-category" class="input-select" style="width: auto; min-width: 165px;">
             <option value="">All Categories</option>
           </select>
@@ -174,9 +208,9 @@ export async function renderPrompts(container, router, options = {}) {
 
       <!-- Prompts Content Card -->
       <div class="card" style="padding: 0; overflow: hidden;">
-        <!-- Staggered Grid View (Default) -->
-        <div id="prompts-grid-container" class="prompts-staggered-grid" style="${state.viewMode === 'grid' ? 'display: block;' : 'display: none;'} --prompts-grid-cols: ${state.gridCols};">
-          <div style="text-align: center; padding: 48px; color: var(--text-muted);">Loading prompts...</div>
+        <!-- Masonry Grid View (Default) -->
+        <div id="prompts-grid-container" class="prompts-masonry-grid" style="${state.viewMode === 'grid' ? 'display: flex;' : 'display: none;'}">
+          <div style="width: 100%; text-align: center; padding: 48px; color: var(--text-muted);">Loading prompts...</div>
         </div>
 
         <!-- List View -->
@@ -243,10 +277,24 @@ function bindPageControls(container, router) {
 
   container.querySelectorAll('.status-tab-btn').forEach((tab) => {
     tab.addEventListener('click', () => {
-      state.status = tab.getAttribute('data-status') || '';
+      const nextStatus = tab.getAttribute('data-status') || '';
+      state.status = nextStatus;
+      if (state.sortBy === 'live' && nextStatus !== 'PUBLISHED') {
+        state.sortBy = 'recent';
+      }
       state.page = 1;
       renderPrompts(container, router);
     });
+  });
+
+  container.querySelector('#filter-sort')?.addEventListener('change', (e) => {
+    const nextSort = e.target.value || 'recent';
+    state.sortBy = nextSort;
+    if (nextSort === 'live') {
+      state.status = 'PUBLISHED';
+    }
+    state.page = 1;
+    renderPrompts(container, router);
   });
 
   const bindFilter = (id, key) => {
@@ -277,7 +325,12 @@ function bindPageControls(container, router) {
   container.querySelector('#grid-columns-select')?.addEventListener('change', (e) => {
     state.gridCols = parseInt(e.target.value, 10) || 6;
     localStorage.setItem('prompts_grid_cols', String(state.gridCols));
-    if (gridWrap) gridWrap.style.setProperty('--prompts-grid-cols', String(state.gridCols));
+    if (gridWrap && state.prompts.length) {
+      layoutMasonryGrid(gridWrap, state.prompts, canManagePrompts(), { reset: true });
+      if (window.lucide) window.lucide.createIcons();
+      syncSelectionUI(container);
+      bindPromptActionListeners(container, router);
+    }
   });
 
   btnGrid?.addEventListener('click', () => {
@@ -288,8 +341,13 @@ function bindPageControls(container, router) {
     btnList.className = 'btn btn-sm btn-secondary';
     if (tableWrap) tableWrap.style.display = 'none';
     if (gridWrap) {
-      gridWrap.style.display = 'block';
-      gridWrap.style.setProperty('--prompts-grid-cols', String(state.gridCols));
+      gridWrap.style.display = 'flex';
+      if (state.prompts.length && state.activeMasonryCols !== getEffectiveMasonryCols()) {
+        layoutMasonryGrid(gridWrap, state.prompts, canManagePrompts(), { reset: true });
+        if (window.lucide) window.lucide.createIcons();
+        syncSelectionUI(container);
+        bindPromptActionListeners(container, router);
+      }
     }
     if (colsControl) colsControl.style.display = 'inline-flex';
   });
@@ -338,6 +396,26 @@ function bindPageControls(container, router) {
   }
   window.__promptsScrollHandler = handleScroll;
   window.addEventListener('scroll', handleScroll, { passive: true });
+
+  let resizeTimer = null;
+  const handleResize = () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const targetGrid = container.querySelector('#prompts-grid-container');
+      if (!targetGrid || state.viewMode !== 'grid' || !state.prompts.length) return;
+      if (state.activeMasonryCols !== getEffectiveMasonryCols()) {
+        layoutMasonryGrid(targetGrid, state.prompts, canManagePrompts(), { reset: true });
+        if (window.lucide) window.lucide.createIcons();
+        syncSelectionUI(container);
+        bindPromptActionListeners(container, router);
+      }
+    }, 150);
+  };
+  if (window.__promptsResizeHandler) {
+    window.removeEventListener('resize', window.__promptsResizeHandler);
+  }
+  window.__promptsResizeHandler = handleResize;
+  window.addEventListener('resize', handleResize, { passive: true });
 }
 
 function syncSelectionUI(container) {
@@ -454,18 +532,53 @@ function formatPromptCategories(p) {
   return p.category ? p.category.name : 'Uncategorized';
 }
 
+function formatPromptDate(dateValue) {
+  if (!dateValue) return '—';
+  const dt = new Date(dateValue);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function buildDateTooltip(p) {
+  const parts = [];
+  if (p.createdAt) parts.push(`Created: ${new Date(p.createdAt).toLocaleString()}`);
+  if (p.updatedAt) parts.push(`Updated: ${new Date(p.updatedAt).toLocaleString()}`);
+  return parts.join('\n');
+}
+
+function renderPremiumStarHtml(p, canManage, size = 14) {
+  if (!p.isPremium) return '';
+  if (canManage) {
+    return `
+      <button type="button" class="toggle-premium-btn" data-id="${p.id}" data-val="true" title="Premium Prompt (click to unset)" style="display: inline-flex; align-items: center; justify-content: center; width: ${size + 8}px; height: ${size + 8}px; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.55); background: rgba(15, 23, 42, 0.85); color: #fbbf24; padding: 0; cursor: pointer; backdrop-filter: blur(4px);">
+        <i data-lucide="star" style="width: ${size}px; height: ${size}px; fill: #fbbf24; color: #fbbf24;"></i>
+      </button>
+    `;
+  }
+  return `
+    <span title="Premium Prompt" style="display: inline-flex; align-items: center; justify-content: center; width: ${size + 8}px; height: ${size + 8}px; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.55); background: rgba(15, 23, 42, 0.85); color: #fbbf24;">
+      <i data-lucide="star" style="width: ${size}px; height: ${size}px; fill: #fbbf24; color: #fbbf24;"></i>
+    </span>
+  `;
+}
+
 function renderPromptRowHtml(p, canManage) {
   const thumbUrl = p.media && p.media.length ? getUncroppedImageUrl(p.media[0]) : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';
   const isPinned = state.pinnedIds.includes(p.id);
   const pinRank = isPinned ? state.pinnedIds.indexOf(p.id) + 1 : 0;
   const isPublished = p.status === 'PUBLISHED';
   const catName = escapeHtml(formatPromptCategories(p));
+  const displayDate = formatPromptDate(p.updatedAt || p.createdAt);
+  const dateTooltip = buildDateTooltip(p);
 
   return `
     <tr data-id="${p.id}">
       ${canManage ? `
         <td>
-          <input type="checkbox" class="prompt-select-checkbox" data-id="${p.id}" ${state.selectedIds.has(p.id) ? 'checked' : ''} style="accent-color: #6366f1;" />
+          <div style="display: inline-flex; align-items: center; gap: 6px;">
+            <input type="checkbox" class="prompt-select-checkbox" data-id="${p.id}" ${state.selectedIds.has(p.id) ? 'checked' : ''} style="accent-color: #6366f1;" />
+            ${renderPremiumStarHtml(p, canManage, 12)}
+          </div>
         </td>
       ` : ''}
       <td>
@@ -476,12 +589,14 @@ function renderPromptRowHtml(p, canManage) {
         ${p.aiTool ? `<div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(p.aiTool.name)}</div>` : ''}
       </td>
       <td>
-        <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+        <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
           <span class="badge badge-cyan">${escapeHtml(p.contentType || 'IMAGE')}</span>
           ${isPinned ? `<span class="badge badge-warning">#${pinRank}</span>` : ''}
-          <button type="button" class="badge ${p.isPremium ? 'badge-warning' : 'badge-neutral'} ${canManage ? 'toggle-premium-btn' : ''}" data-id="${p.id}" data-val="${Boolean(p.isPremium)}" style="${canManage ? 'cursor: pointer;' : ''}" title="${canManage ? 'Click to toggle Free/Pro' : ''}">
-            ${p.isPremium ? 'PRO' : 'FREE'}
-          </button>
+          ${p.isPremium ? `
+            <button type="button" class="badge badge-warning ${canManage ? 'toggle-premium-btn' : ''}" data-id="${p.id}" data-val="true" style="${canManage ? 'cursor: pointer;' : ''}" title="${canManage ? 'Click to toggle Standard/Pro' : 'Premium'}">
+              ★ PRO
+            </button>
+          ` : ''}
           <button type="button" class="badge ${p.isTrending ? 'badge-emerald' : 'badge-neutral'} ${canManage ? 'toggle-trending-btn' : ''}" data-id="${p.id}" data-val="${Boolean(p.isTrending)}" style="${canManage ? 'cursor: pointer;' : ''}" title="${canManage ? 'Click to toggle Trending' : ''}">
             ${p.isTrending ? '🔥 Trending' : 'Normal'}
           </button>
@@ -498,8 +613,8 @@ function renderPromptRowHtml(p, canManage) {
       <td style="font-size: 0.78rem; color: var(--text-secondary); white-space: nowrap;">
         📋 ${p.copyCount ?? 0} &bull; 👁️ ${p.viewCount ?? 0}
       </td>
-      <td style="font-size: 0.76rem; color: var(--text-muted); white-space: nowrap;" title="${p.updatedAt ? escapeHtml(new Date(p.updatedAt).toLocaleString()) : ''}">
-        ${p.updatedAt ? escapeHtml(new Date(p.updatedAt).toLocaleDateString()) : '—'}
+      <td style="font-size: 0.76rem; color: var(--text-muted); white-space: nowrap;" title="${escapeHtml(dateTooltip)}">
+        ${escapeHtml(displayDate)}
       </td>
       <td style="text-align: right; white-space: nowrap;">
         <div style="display: inline-flex; gap: 5px; align-items: center;">
@@ -526,18 +641,24 @@ function renderPromptRowHtml(p, canManage) {
 }
 
 function renderPromptGridCardHtml(p, canManage) {
-  const thumbUrl = p.media && p.media.length ? getUncroppedImageUrl(p.media[0]) : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';
+  const firstMedia = p.media && p.media.length ? p.media[0] : null;
+  const thumbUrl = firstMedia ? getUncroppedImageUrl(firstMedia, 520) : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=520';
+  const fullUrl = firstMedia ? getUncroppedImageUrl(firstMedia, 1600) : thumbUrl;
+  const aspect = getMediaAspectRatio(firstMedia);
   const isPinned = state.pinnedIds.includes(p.id);
   const pinRank = isPinned ? state.pinnedIds.indexOf(p.id) + 1 : 0;
   const isPublished = p.status === 'PUBLISHED';
   const catName = escapeHtml(formatPromptCategories(p));
+  const displayDate = formatPromptDate(p.updatedAt || p.createdAt);
+  const dateTooltip = buildDateTooltip(p);
 
   return `
     <div class="prompt-grid-item" data-id="${p.id}">
-      <div class="prompt-grid-thumb">
-        <img src="${escapeHtml(thumbUrl)}" class="prompt-thumbnail-click" alt="${catName}" data-full-url="${escapeHtml(thumbUrl)}" data-title="${catName}" style="cursor: pointer;" />
+      <div class="prompt-grid-thumb" style="aspect-ratio: ${aspect.w} / ${aspect.h};">
+        <img src="${escapeHtml(thumbUrl)}" class="prompt-thumbnail-click" alt="${catName}" data-full-url="${escapeHtml(fullUrl)}" data-title="${catName}" loading="lazy" decoding="async" style="cursor: pointer;" />
         <div style="position: absolute; top: 8px; left: 8px; display: flex; align-items: center; gap: 5px;">
           ${canManage ? `<input type="checkbox" class="prompt-select-checkbox" data-id="${p.id}" ${state.selectedIds.has(p.id) ? 'checked' : ''} style="accent-color: #6366f1; width: 15px; height: 15px; cursor: pointer;" />` : ''}
+          ${renderPremiumStarHtml(p, canManage, 13)}
           ${isPinned ? `<span class="badge" style="background: #f59e0b; color: #000; font-weight: 800; font-size: 0.66rem; padding: 1px 6px;">#${pinRank}</span>` : ''}
           ${p.contentType && p.contentType !== 'IMAGE' ? `<span class="badge badge-cyan" style="font-size: 0.64rem; padding: 1px 5px;">${escapeHtml(p.contentType)}</span>` : ''}
         </div>
@@ -554,34 +675,68 @@ function renderPromptGridCardHtml(p, canManage) {
         </div>
       </div>
 
-      <div style="padding: 8px 9px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;">
-        <div style="display: flex; align-items: center; gap: 5px; min-width: 0;">
-          <span style="font-size: 0.73rem; color: var(--accent-cyan); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${catName}${p.updatedAt ? ` • Updated ${new Date(p.updatedAt).toLocaleDateString()}` : ''}">${catName}</span>
-          <button type="button" class="badge ${p.isPremium ? 'badge-warning' : 'badge-neutral'} ${canManage ? 'toggle-premium-btn' : ''}" data-id="${p.id}" data-val="${Boolean(p.isPremium)}" style="font-size: 0.6rem; padding: 1px 5px; flex-shrink: 0; ${canManage ? 'cursor: pointer;' : ''}">
-            ${p.isPremium ? 'PRO' : 'FREE'}
-          </button>
+      <div style="padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0;">
+          <span style="font-size: 0.78rem; color: var(--accent-cyan); font-weight: 600; line-height: 1.3; word-break: break-word; flex: 1; min-width: 0;" title="${catName}">${catName}</span>
+          <span style="font-size: 0.69rem; color: var(--text-muted); white-space: nowrap; flex-shrink: 0; padding-top: 1px;" title="${escapeHtml(dateTooltip)}">${escapeHtml(displayDate)}</span>
         </div>
-        <div style="display: inline-flex; gap: 3px; flex-shrink: 0;">
-          ${canManage ? `
-            <button class="btn-icon toggle-pin-action-btn" data-id="${p.id}" title="${isPinned ? 'Unpin' : 'Pin'}" style="width: 24px; height: 24px; ${isPinned ? 'color: #fbbf24; border-color: rgba(245,158,11,0.5);' : ''}">
-              <i data-lucide="pin" style="width: 12px; height: 12px;"></i>
+        <div style="border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 7px; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+          <span style="font-size: 0.7rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;">
+            ${p.aiTool ? escapeHtml(p.aiTool.name) : ''}
+          </span>
+          <div style="display: inline-flex; gap: 4px; flex-shrink: 0;">
+            ${canManage ? `
+              <button class="btn-icon toggle-pin-action-btn" data-id="${p.id}" title="${isPinned ? 'Unpin' : 'Pin'}" style="width: 25px; height: 25px; ${isPinned ? 'color: #fbbf24; border-color: rgba(245,158,11,0.5);' : ''}">
+                <i data-lucide="pin" style="width: 12px; height: 12px;"></i>
+              </button>
+            ` : ''}
+            <button class="btn-icon preview-prompt-btn" data-id="${p.id}" title="Quick Preview" style="width: 25px; height: 25px;">
+              <i data-lucide="eye" style="width: 12px; height: 12px;"></i>
             </button>
-          ` : ''}
-          <button class="btn-icon preview-prompt-btn" data-id="${p.id}" title="Quick Preview" style="width: 24px; height: 24px;">
-            <i data-lucide="eye" style="width: 12px; height: 12px;"></i>
-          </button>
-          <button class="btn-icon edit-prompt-btn" data-id="${p.id}" title="Edit" style="width: 24px; height: 24px;">
-            <i data-lucide="edit-3" style="width: 12px; height: 12px;"></i>
-          </button>
-          ${canManage ? `
-            <button class="btn-icon delete-prompt-btn" data-id="${p.id}" title="Delete" style="width: 24px; height: 24px; color: #fb7185;">
-              <i data-lucide="trash-2" style="width: 12px; height: 12px;"></i>
+            <button class="btn-icon edit-prompt-btn" data-id="${p.id}" title="Edit" style="width: 25px; height: 25px;">
+              <i data-lucide="edit-3" style="width: 12px; height: 12px;"></i>
             </button>
-          ` : ''}
+            ${canManage ? `
+              <button class="btn-icon delete-prompt-btn" data-id="${p.id}" title="Delete" style="width: 25px; height: 25px; color: #fb7185;">
+                <i data-lucide="trash-2" style="width: 12px; height: 12px;"></i>
+              </button>
+            ` : ''}
+          </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function layoutMasonryGrid(gridContainer, items, canManage, { reset = false } = {}) {
+  const colsCount = getEffectiveMasonryCols();
+  let colElements = Array.from(gridContainer.querySelectorAll('.prompts-masonry-col'));
+
+  if (reset || colElements.length !== colsCount || state.activeMasonryCols !== colsCount) {
+    gridContainer.innerHTML = Array.from({ length: colsCount }, (_, idx) => `<div class="prompts-masonry-col" data-col="${idx}"></div>`).join('');
+    colElements = Array.from(gridContainer.querySelectorAll('.prompts-masonry-col'));
+    state.colHeights = new Array(colsCount).fill(0);
+    state.activeMasonryCols = colsCount;
+  }
+
+  const colBuckets = Array.from({ length: colsCount }, () => []);
+  for (const item of items) {
+    let minIdx = 0;
+    for (let i = 1; i < colsCount; i++) {
+      if (state.colHeights[i] < state.colHeights[minIdx]) {
+        minIdx = i;
+      }
+    }
+    const aspect = getMediaAspectRatio(item.media && item.media.length ? item.media[0] : null);
+    state.colHeights[minIdx] += aspect.ratioHPerW + 0.35;
+    colBuckets[minIdx].push(renderPromptGridCardHtml(item, canManage));
+  }
+
+  colBuckets.forEach((cards, idx) => {
+    if (cards.length && colElements[idx]) {
+      colElements[idx].insertAdjacentHTML('beforeend', cards.join(''));
+    }
+  });
 }
 
 async function fetchPrompts(container, router, append = false) {
@@ -599,6 +754,7 @@ async function fetchPrompts(container, router, append = false) {
     const params = {
       page: state.page,
       limit: state.limit,
+      sortBy: state.sortBy,
       ...(state.categoryId ? { categoryId: state.categoryId } : {}),
       ...(state.aiToolId ? { aiToolId: state.aiToolId } : {}),
       ...(state.contentType ? { contentType: state.contentType } : {}),
@@ -626,17 +782,18 @@ async function fetchPrompts(container, router, append = false) {
     if (!state.prompts.length) {
       const emptyHtml = 'No prompts found matching the selected filters.';
       tbody.innerHTML = `<tr><td colspan="${canManage ? 8 : 7}" style="text-align: center; padding: 48px; color: var(--text-muted);">${emptyHtml}</td></tr>`;
-      gridContainer.innerHTML = `<div style="text-align: center; padding: 48px; color: var(--text-muted);">${emptyHtml}</div>`;
+      gridContainer.innerHTML = `<div style="width: 100%; text-align: center; padding: 48px; color: var(--text-muted);">${emptyHtml}</div>`;
+      state.colHeights = [];
       syncSelectionUI(container);
       return;
     }
 
     if (append) {
       tbody.insertAdjacentHTML('beforeend', newItems.map((p) => renderPromptRowHtml(p, canManage)).join(''));
-      gridContainer.insertAdjacentHTML('beforeend', newItems.map((p) => renderPromptGridCardHtml(p, canManage)).join(''));
+      layoutMasonryGrid(gridContainer, newItems, canManage, { reset: false });
     } else {
       tbody.innerHTML = state.prompts.map((p) => renderPromptRowHtml(p, canManage)).join('');
-      gridContainer.innerHTML = state.prompts.map((p) => renderPromptGridCardHtml(p, canManage)).join('');
+      layoutMasonryGrid(gridContainer, state.prompts, canManage, { reset: true });
     }
 
     if (window.lucide) window.lucide.createIcons();
@@ -663,7 +820,7 @@ function openQuickPreviewModal(prompt, router) {
       <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
         ${catList.length ? catList.map((c) => `<span class="badge badge-cyan">${escapeHtml(c.name)}</span>`).join('') : '<span class="badge badge-cyan">Uncategorized</span>'}
         ${prompt.aiTool ? `<span class="badge badge-purple">${escapeHtml(prompt.aiTool.name)}</span>` : ''}
-        <span class="badge ${prompt.isPremium ? 'badge-warning' : 'badge-neutral'}">${prompt.isPremium ? 'PRO' : 'FREE'}</span>
+        ${prompt.isPremium ? '<span class="badge badge-warning">★ PRO</span>' : ''}
         <span class="badge badge-neutral">${escapeHtml(prompt.status || 'DRAFT')}</span>
         <span style="margin-left: auto; font-size: 0.78rem; color: var(--text-muted);">📋 ${prompt.copyCount ?? 0} &bull; 👁️ ${prompt.viewCount ?? 0} &bull; ❤️ ${prompt.favoriteCount ?? 0}</span>
       </div>

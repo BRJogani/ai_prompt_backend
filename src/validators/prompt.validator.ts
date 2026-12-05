@@ -63,6 +63,8 @@ export const promptTagParamsSchema = z.object({
   tagId: idSchema,
 });
 
+const adminPromptSortEnum = z.enum(['recent', 'live']);
+
 export const promptListQuerySchema = paginationQuerySchema.extend({
   status: promptStatusEnum.optional(),
   categoryId: idSchema.optional(),
@@ -71,6 +73,7 @@ export const promptListQuerySchema = paginationQuerySchema.extend({
   isFeatured: z.coerce.boolean().optional(),
   isTrending: z.coerce.boolean().optional(),
   isPremium: z.coerce.boolean().optional(),
+  sortBy: adminPromptSortEnum.optional().default('recent'),
   search: z.string().min(1).max(120).optional(),
 });
 export type PromptListQuery = z.infer<typeof promptListQuerySchema>;

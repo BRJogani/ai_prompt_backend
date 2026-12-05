@@ -9,6 +9,11 @@ import { NotFoundError, ValidationError } from '@utils/ApiError';
 import { recordAuditLog } from '@services/audit.service';
 import { AUDIT_ACTIONS } from '@constants/adminActions';
 import { computeTrendingScore } from '@jobs/recalculateTrending.job';
+import {
+  buildVideoVisibilityWhere,
+  getGlobalVideoEnabled,
+  stripHiddenVideoMedia,
+} from './prompt-visibility.service';
 
 interface PromptInput {
   title?: string;
@@ -417,10 +422,24 @@ export const promptService = {
     isFeatured?: boolean;
     isTrending?: boolean;
     isPremium?: boolean;
+    sortBy?: 'recent' | 'live';
     search?: string;
     page: number;
     limit: number;
   }) {
+    if (params.sortBy === 'live') {
+      const globalVideoEnabled = await getGlobalVideoEnabled();
+      const { items, total } = await promptRepository.list({
+        ...params,
+        status: 'PUBLISHED',
+        extraWhere: buildVideoVisibilityWhere(globalVideoEnabled),
+      });
+      return {
+        items: stripHiddenVideoMedia(items, globalVideoEnabled),
+        total,
+      };
+    }
+
     return promptRepository.list(params);
   },
 };

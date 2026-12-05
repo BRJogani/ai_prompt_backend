@@ -7,6 +7,7 @@ let state = {
   pinnedPrompts: [],
   pinnedIds: [],
   categories: [],
+  gridCols: parseInt(localStorage.getItem('top_pinned_grid_cols') || '6', 10),
 };
 
 function canManage() {
@@ -178,7 +179,13 @@ export async function renderTopPinned(container, router) {
           </h1>
           <p style="font-size: 0.85rem; color: var(--text-secondary);">Prompts shown first in exact #1, #2, #3 order before the shuffled feed</p>
         </div>
-        <div style="display: flex; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: inline-flex; align-items: center; gap: 6px;">
+            <span style="font-size: 0.78rem; color: var(--text-muted);">Cols:</span>
+            <select id="pinned-grid-cols-select" class="input-select" style="padding: 4px 8px; font-size: 0.8rem; height: 34px; width: auto;">
+              ${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${state.gridCols === n ? 'selected' : ''}>${n}</option>`).join('')}
+            </select>
+          </div>
           <button class="btn btn-secondary" id="btn-refresh-pinned">
             <i data-lucide="refresh-cw" style="width: 15px; height: 15px;"></i> Refresh
           </button>
@@ -199,6 +206,12 @@ export async function renderTopPinned(container, router) {
   `;
 
   if (window.lucide) window.lucide.createIcons();
+
+  container.querySelector('#pinned-grid-cols-select')?.addEventListener('change', (e) => {
+    state.gridCols = parseInt(e.target.value, 10) || 6;
+    localStorage.setItem('top_pinned_grid_cols', String(state.gridCols));
+    container.querySelector('.pinned-showcase-grid')?.style.setProperty('--pinned-grid-cols', String(state.gridCols));
+  });
 
   container.querySelector('#btn-refresh-pinned')?.addEventListener('click', () => loadPinnedData(container, router));
   container.querySelector('#btn-open-pin-picker')?.addEventListener('click', () => openPinPickerModal(container, router));
@@ -238,7 +251,7 @@ async function loadPinnedData(container, router) {
     }
 
     grid.innerHTML = `
-      <div class="prompts-staggered-grid" style="--prompts-grid-cols: 5; padding: 0;">
+      <div class="pinned-showcase-grid" style="--pinned-grid-cols: ${state.gridCols};">
         ${state.pinnedPrompts.map((p, idx) => {
           const thumbUrl = p.media && p.media.length ? getUncroppedImageUrl(p.media[0]) : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400';
           const catName = escapeHtml(
@@ -253,8 +266,15 @@ async function loadPinnedData(container, router) {
               <div class="prompt-grid-thumb">
                 <img src="${escapeHtml(thumbUrl)}" class="pinned-thumb-click" data-full-url="${escapeHtml(thumbUrl)}" data-title="${catName}" style="cursor: pointer;" />
                 <div style="position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: calc(100% - 44px);">
-                  <div style="background: #f59e0b; color: #000; font-size: 0.72rem; font-weight: 800; padding: 2px 7px; border-radius: 6px;">
-                    #${idx + 1}
+                  <div style="display: inline-flex; align-items: center; gap: 4px;">
+                    <span style="background: #f59e0b; color: #000; font-size: 0.72rem; font-weight: 800; padding: 2px 7px; border-radius: 6px;">
+                      #${idx + 1}
+                    </span>
+                    ${p.isPremium ? `
+                      <span title="Premium Prompt" style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; border: 1px solid rgba(251, 191, 36, 0.55); background: rgba(15, 23, 42, 0.85); color: #fbbf24;">
+                        <i data-lucide="star" style="width: 12px; height: 12px; fill: #fbbf24; color: #fbbf24;"></i>
+                      </span>
+                    ` : ''}
                   </div>
                   <div style="background: ${badge.bg}; color: ${badge.color}; font-size: 0.66rem; font-weight: 600; padding: 2px 6px; border-radius: 5px; backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">
                     ${escapeHtml(badge.label)}
@@ -269,12 +289,11 @@ async function loadPinnedData(container, router) {
                   </button>
                 ` : ''}
               </div>
-              <div style="padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-                <div style="display: flex; align-items: center; gap: 5px; min-width: 0;">
-                  <span style="font-size: 0.74rem; color: var(--accent-cyan); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${catName}</span>
-                  ${p.isPremium ? `<span class="badge badge-warning" style="font-size: 0.62rem; padding: 1px 5px; flex-shrink: 0;">PRO</span>` : ''}
+              <div style="padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;">
+                  <span style="font-size: 0.76rem; color: var(--accent-cyan); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${catName}">${catName}</span>
                 </div>
-                <div style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                <div style="border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 7px; display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
                   ${allowed ? `
                     <button class="btn-icon reorder-pin-btn" data-id="${p.id}" data-dir="left" ${idx === 0 ? 'disabled' : ''} style="width: 24px; height: 24px;" title="Move earlier">◀</button>
                     <button class="btn-icon reorder-pin-btn" data-id="${p.id}" data-dir="right" ${idx === state.pinnedPrompts.length - 1 ? 'disabled' : ''} style="width: 24px; height: 24px;" title="Move later">▶</button>

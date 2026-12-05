@@ -119,6 +119,8 @@ export const promptRepository = {
     isFeatured?: boolean;
     isTrending?: boolean;
     isPremium?: boolean;
+    sortBy?: 'recent' | 'live';
+    extraWhere?: Prisma.PromptWhereInput;
     search?: string;
     page: number;
     limit: number;
@@ -127,10 +129,12 @@ export const promptRepository = {
       OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }],
     };
 
-    const where: Prisma.PromptWhereInput = {
+    const effectiveStatus = params.sortBy === 'live' ? 'PUBLISHED' : params.status;
+
+    const baseWhere: Prisma.PromptWhereInput = {
       AND: [
         notDeletedFilter,
-        ...(params.status ? [{ status: params.status }] : []),
+        ...(effectiveStatus ? [{ status: effectiveStatus }] : []),
         ...(params.categoryId
           ? [{ OR: [{ categoryId: params.categoryId }, { categoryIds: { has: params.categoryId } }] }]
           : []),
@@ -152,6 +156,29 @@ export const promptRepository = {
           : []),
       ],
     };
+
+    const where: Prisma.PromptWhereInput = params.extraWhere ? { AND: [baseWhere, params.extraWhere] } : baseWhere;
+
+    if (params.sortBy === 'live') {
+      const allOrderedIds = await getDailyOrderedPromptIds(where);
+      const total = allOrderedIds.length;
+      const skip = (params.page - 1) * params.limit;
+      const pageIds = allOrderedIds.slice(skip, skip + params.limit);
+
+      if (pageIds.length === 0) {
+        return { items: [], total };
+      }
+
+      const rawItems = await prisma.prompt.findMany({
+        where: { id: { in: pageIds } },
+        include: adminInclude,
+      });
+
+      const itemMap = new Map(rawItems.map((item) => [item.id, item]));
+      const ordered = pageIds.map((id) => itemMap.get(id)).filter(Boolean) as typeof rawItems;
+      const items = await attachMultiCategories(ordered);
+      return { items, total };
+    }
 
     const [rawItems, total] = await Promise.all([
       prisma.prompt.findMany({
